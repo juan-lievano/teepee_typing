@@ -23,7 +23,7 @@ teepee sprint                # random words at normal difficulty: wrong keys are
 teepee sprint --list 1k --words 25
 teepee lit                   # the book last typed (with none yet, pick from the list);
                              # or teepee lit quijote / qui / 3
-                             # (a book, one line at a time, the next two faint under it;
+                             # (a book, one line at a time, shown alone;
                              # wrong words are let through and the book moves on:
                              # nothing is practised or repeated)
 teepee --tag voyager         # tag every drill from now on (sticky); --tag none clears
@@ -74,9 +74,7 @@ for half a second.
 
 A **mode** decides what you type: master (random words), sprint (random words,
 nothing is practised), practice (one word
-repeated), literature (a book's lines in order, one per drill, with the two after it
-faint underneath to read ahead; the next line takes keys the moment one is
-done, and the book moves on whatever the line looked like: nothing is
+repeated), literature (a book's lines in order, one per drill, each shown alone; the book moves on whatever the line looked like: nothing is
 practised or repeated. Until 2026-11-30 wrong words were practised and a line
 under 95% accuracy was repeated; those drills have `min_accuracy` in their config). **Strictness** decides how mistakes are judged, Monkeytype's
 "normal" and "master":
@@ -159,8 +157,9 @@ teepee book 2000 --name quijote --lang es --from "En un lugar de la Mancha"
 
 Books prepared so far: `dante` (Longfellow's verse translation, Gutenberg 1004,
 one verse per line), `iliad` (Samuel Butler's prose translation, 2199),
-`pride` (1342), `quijote` (Spanish original, 2000; accented letters
-and ¿¡ are kept, typed as the dead-key compositions the terminal sends).
+`moby` (2701), `pride` (1342), `quijote` (Spanish original, 2000; accented letters
+and ¿¡ are kept, typed as the dead-key compositions the terminal sends;
+an English book's become the plain letters nearest them, `Linnæus` → `Linnaeus`).
 Progress in a book counts from the file's mtime, so re-preparing it starts
 over. Every table of the long view is on one exercise's drills alone, so a
 word's time is never averaged across modes or lists, and pace tables use the

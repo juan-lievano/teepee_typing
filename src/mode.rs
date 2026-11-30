@@ -112,16 +112,6 @@ pub trait Mode {
     fn ranked(&self) -> bool {
         false
     }
-    /// Text that follows this drill's targets, a line each, shown faint under
-    /// them and never typed in this drill.
-    fn upcoming(&self) -> Vec<String> {
-        Vec::new()
-    }
-    /// The drill after a completed one carries straight on from it, so it
-    /// takes keys at once: no settle period.
-    fn flows(&self) -> bool {
-        false
-    }
     /// Drills to push to the front of the queue once this one ends.
     fn after(&self, outcome: &Outcome) -> Vec<Followup>;
 }

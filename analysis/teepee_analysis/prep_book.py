@@ -12,7 +12,8 @@ so lines are verse-sized; with --verse, poetry becomes one verse per line.
 The text starts at the first paragraph containing --from and stops before the
 first containing --to (Gutenberg's own header and licence are always cut;
 prefaces are not, so pass --from). Curly quotes, dashes and «» become ASCII;
-accented Latin letters and ¿¡ are kept; anything else non-ASCII becomes a
+accented Latin letters and ¿¡ are kept, except in English (--lang en), where they
+become the plain letters nearest them (æ -> ae, é -> e); anything else non-ASCII becomes a
 space. Very short and very long sentences, headings and bracketed notes are
 dropped.
 """
@@ -64,6 +65,14 @@ def normalise(text: str) -> str:
     text = re.sub(r"\[\d+\]", "", text)  # footnote markers
     text = unicodedata.normalize("NFC", text)  # what a keyboard produces: á is one char
     return "".join(c if c in KEEP or c == "\n" else " " for c in text)
+
+
+def fold(text: str) -> str:
+    """Accented letters as the plain ones nearest them, for a language that has none of its own:
+    Linnæus, Lacépède -> Linnaeus, Lacepede."""
+    for a, b in [("æ", "ae"), ("Æ", "Ae"), ("œ", "oe"), ("Œ", "Oe"), ("ø", "o"), ("Ø", "O"), ("ß", "ss"), ("ð", "d"), ("Ð", "D"), ("þ", "th"), ("Þ", "Th")]:
+        text = text.replace(a, b)
+    return "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
 
 
 def paragraphs(text: str) -> list[str]:
@@ -146,7 +155,10 @@ def main() -> None:
     title = header(raw, "Title")
     if translator := header(raw, "Translator"):
         title = f"{title} ({translator})"
-    text = normalise(strip_gutenberg(raw))
+    text = strip_gutenberg(raw)
+    if a.lang == "en":
+        text = fold(text)   # a name or loan word's accent is not worth a dead key; other languages keep theirs
+    text = normalise(text)
     verse = a.verse
     if verse:
         units = window(verse_lines(text), a.start, a.stop)

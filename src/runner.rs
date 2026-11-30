@@ -6,10 +6,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-/// After a drill the next one ignores keys until the hands have been
+/// After a failure the next drill ignores keys until the hands have been
 /// still this long, so the tail of the word you were typing can't fail the
-/// practice drill before you have read it. Not after a completed drill whose
-/// mode `flows` (a book's next line).
+/// practice drill before you have read it.
 const SETTLE: Duration = Duration::from_millis(400);
 /// No caret: typed text is bright, untyped faint, and the first faint letter
 /// is the next one. The one ambiguity is a pending space after a finished
@@ -74,8 +73,6 @@ struct Drill<'a> {
     /// Expected key sequence per target, precomputed.
     expected: Vec<Vec<char>>,
     shown: Vec<bool>,
-    /// Lines that follow the targets, drawn faint under them, never typed.
-    upcoming: Vec<Vec<char>>,
     cur: usize,
     typed: Vec<char>,
     seq: i64,
@@ -107,10 +104,8 @@ impl Kernel {
         let mut queue: VecDeque<Queued> =
             first.into_iter().map(|mode| Queued { mode, parent: None }).collect();
         let mut banner = None;
-        let mut settle = false;
         while let Some(Queued { mut mode, parent }) = queue.pop_front() {
-            let (id, outcome) = self.run_drill(mode.as_mut(), parent, banner.take(), settle)?;
-            settle = !(matches!(outcome, Outcome::Completed { .. }) && mode.flows());
+            let (id, outcome) = self.run_drill(mode.as_mut(), parent, banner.take())?;
             if let Outcome::Aborted = outcome {
                 break;
             }
@@ -182,10 +177,8 @@ impl Kernel {
         mode: &mut dyn Mode,
         parent: Option<i64>,
         banner: Option<String>,
-        settle: bool,
     ) -> Result<(i64, Outcome)> {
         let targets = mode.targets();
-        let upcoming = mode.upcoming().iter().map(|l| l.chars().collect()).collect();
         let mut config = mode.config();
         if self.no_backspace && let Some(o) = config.as_object_mut() {
             o.insert("no_backspace".to_string(), true.into());
@@ -214,8 +207,7 @@ impl Kernel {
             target_scored: vec![0; n],
             results: vec![TargetResult::default(); n],
             wrong_spans: Vec::new(),
-            upcoming,
-            settle_last_input: settle.then_some(t0),
+            settle_last_input: banner.is_some().then_some(t0),
             banner,
             tags: self.tags.join(" "),
             no_backspace: self.no_backspace,
@@ -850,8 +842,7 @@ fn glyphs(d: &Drill, i: usize) -> Vec<(char, Glyph)> {
 fn wrap(d: &Drill, width: usize) -> (Vec<Line<'static>>, usize, usize) {
     let faded = d.settle_last_input.is_some();
     // Tokens are "word plus trailing space"; a line never breaks inside one.
-    // The flag starts the token on a fresh line.
-    let mut tokens: Vec<(usize, bool, Vec<(char, Glyph)>)> = Vec::new();
+    let mut tokens: Vec<(usize, Vec<(char, Glyph)>)> = Vec::new();
     let shown: Vec<usize> = match d.targets[d.cur].kind {
         TargetKind::Word => (0..d.targets.len()).collect(),
         TargetKind::Sentence => vec![d.cur],
@@ -862,19 +853,11 @@ fn wrap(d: &Drill, width: usize) -> (Vec<Line<'static>>, usize, usize) {
             let is_space = g.0 == ' ';
             tok.push(g);
             if is_space {
-                tokens.push((i, false, std::mem::take(&mut tok)));
+                tokens.push((i, std::mem::take(&mut tok)));
             }
         }
         if !tok.is_empty() {
-            tokens.push((i, false, tok));
-        }
-    }
-    // What comes after the drill, a line each, faint; no target owns it.
-    for line in &d.upcoming {
-        let mut fresh = true;
-        for word in line.split_inclusive(|&c| c == ' ') {
-            tokens.push((usize::MAX, fresh, word.iter().map(|&c| (c, Glyph::Pending)).collect()));
-            fresh = false;
+            tokens.push((i, tok));
         }
     }
 
@@ -882,8 +865,8 @@ fn wrap(d: &Drill, width: usize) -> (Vec<Line<'static>>, usize, usize) {
     let mut col = 0usize;
     let mut caret = None;
     let mut cur_end = (0, 0);
-    for (target, fresh, tok) in tokens {
-        if col > 0 && (fresh || col + tok.len() > width) {
+    for (target, tok) in tokens {
+        if col > 0 && col + tok.len() > width {
             lines.push(Vec::new());
             col = 0;
         }

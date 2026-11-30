@@ -1,5 +1,4 @@
-//! A book, one line per drill, with the lines after it faint underneath so
-//! the eyes can run ahead. Think time (shown → first key) and typing time are
+//! A book, one line per drill, shown alone. Think time (shown → first key) and typing time are
 //! both recoverable from the data. Wrong words are let through (lenient
 //! strictness) and the book moves on whatever the line looked like: nothing
 //! is practised and nothing is repeated.
@@ -9,9 +8,6 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::mode::{Followup, Mode, Outcome, Strictness, Target, TargetKind};
-
-/// Lines after the current one shown faint under it.
-const AHEAD: usize = 2;
 
 pub struct Literature {
     book: String,
@@ -53,14 +49,6 @@ impl Mode for Literature {
 
     fn strictness(&self) -> Strictness {
         Strictness::Lenient
-    }
-
-    fn upcoming(&self) -> Vec<String> {
-        self.sentences.iter().skip(self.start + 1).take(AHEAD).cloned().collect()
-    }
-
-    fn flows(&self) -> bool {
-        true
     }
 
     fn after(&self, outcome: &Outcome) -> Vec<Followup> {
