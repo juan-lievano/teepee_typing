@@ -23,9 +23,9 @@ teepee sprint                # random words at normal difficulty: wrong keys are
 teepee sprint --list 1k --words 25
 teepee lit                   # the book last typed (with none yet, pick from the list);
                              # or teepee lit quijote / qui / 3
-                             # (a book, one sentence at a time; wrong words are let through,
-                             # practised after the sentence, and the sentence is repeated if
-                             # its accuracy was under 95%)
+                             # (a book, one line at a time, the next two faint under it;
+                             # wrong words are let through and the book moves on:
+                             # nothing is practised or repeated)
 teepee --tag voyager         # tag every drill from now on (sticky); --tag none clears
 teepee tags                  # current tags
 teepee retag laptop --last 2h        # fix the tags on the last two hours of drills
@@ -74,11 +74,11 @@ for half a second.
 
 A **mode** decides what you type: master (random words), sprint (random words,
 nothing is practised), practice (one word
-repeated), literature (a book's sentences in order: after each sentence every
-word that ended up wrong is practised (a word fixed before its space, or by
-going back to it, is fine), then the sentence is repeated if its accuracy,
-keys accepted over keys typed, was below 95% (`MIN_ACCURACY` in
-`src/modes/literature.rs`), else the book moves on). **Strictness** decides how mistakes are judged, Monkeytype's
+repeated), literature (a book's lines in order, one per drill, with the two after it
+faint underneath to read ahead; the next line takes keys the moment one is
+done, and the book moves on whatever the line looked like: nothing is
+practised or repeated. Until 2026-11-30 wrong words were practised and a line
+under 95% accuracy was repeated; those drills have `min_accuracy` in their config). **Strictness** decides how mistakes are judged, Monkeytype's
 "normal" and "master":
 
 | level   | behaviour |
@@ -116,7 +116,7 @@ are NULL for drills under 10 character keystrokes (`MIN_CHARS` in
 not a speed. Short drills keep their keystrokes and outcome.
 
 `config` holds only what defines a drill: `list`, `words`, `keep_case` for
-master; `list`, `words` for sprint; `word`, `reps` for practice; `book`, `start`, `min_accuracy` for
+master; `list`, `words` for sprint; `word`, `reps` for practice; `book`, `start` for
 literature. Keys are added, never renamed; a reader uses `json_extract`, which
 gives NULL for a key an older drill does not have. Drills 2177–2322 were
 literature under an earlier rule (expert strictness, several sentences per

@@ -1,20 +1,17 @@
-//! A book, one sentence per drill. The sentence is shown alone; think time
-//! (shown → first key) and typing time are both recoverable from the data.
-//! Wrong words are let through (lenient strictness); when the sentence is
-//! done each word that had a wrong key in it is practised, then the sentence
-//! is repeated if its accuracy was below `MIN_ACCURACY`, else the book moves on.
+//! A book, one line per drill, with the lines after it faint underneath so
+//! the eyes can run ahead. Think time (shown → first key) and typing time are
+//! both recoverable from the data. Wrong words are let through (lenient
+//! strictness) and the book moves on whatever the line looked like: nothing
+//! is practised and nothing is repeated.
 
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
 use crate::mode::{Followup, Mode, Outcome, Strictness, Target, TargetKind};
-use crate::modes::practice::Practice;
 
-/// A sentence typed below this accuracy (percent of character keys accepted)
-/// is repeated after its wrong words have been practised.
-pub const MIN_ACCURACY: f64 = 95.0;
+/// Lines after the current one shown faint under it.
+const AHEAD: usize = 2;
 
 pub struct Literature {
     book: String,
@@ -43,7 +40,7 @@ impl Mode for Literature {
     }
 
     fn config(&self) -> Value {
-        json!({ "book": self.book, "start": self.start, "min_accuracy": MIN_ACCURACY })
+        json!({ "book": self.book, "start": self.start })
     }
 
     fn targets(&mut self) -> Vec<Target> {
@@ -58,31 +55,21 @@ impl Mode for Literature {
         Strictness::Lenient
     }
 
+    fn upcoming(&self) -> Vec<String> {
+        self.sentences.iter().skip(self.start + 1).take(AHEAD).cloned().collect()
+    }
+
+    fn flows(&self) -> bool {
+        true
+    }
+
     fn after(&self, outcome: &Outcome) -> Vec<Followup> {
-        match outcome {
-            // Practise every missed word (once each), then repeat the
-            // sentence if it fell below the accuracy bar, else go on.
-            Outcome::Completed { results, .. } => {
-                let mut out = Vec::new();
-                let mut seen = HashSet::new();
-                for r in results {
-                    for w in &r.wrong_words {
-                        if seen.insert(w.clone()) {
-                            let source_ref = Some(format!("{}#{}", self.book, self.start));
-                            out.push(Followup { mode: Box::new(Practice::new(w.clone(), source_ref)), child: true });
-                        }
-                    }
-                }
-                let repeat = results.iter().any(|r| r.accuracy() < MIN_ACCURACY);
-                let next = if repeat { self.start } else { self.start + 1 };
-                if next < self.sentences.len() {
-                    out.push(Followup { mode: self.from(next), child: false });
-                }
-                out
-            }
-            // Pause mid-sentence: redo it, nothing to practise.
-            Outcome::Afk => vec![Followup { mode: self.from(self.start), child: false }],
-            Outcome::Failed { .. } | Outcome::Aborted => vec![],
-        }
+        let next = match outcome {
+            Outcome::Completed { .. } => self.start + 1,
+            // Pause mid-line: the same line again.
+            Outcome::Afk => self.start,
+            Outcome::Failed { .. } | Outcome::Aborted => return vec![],
+        };
+        if next < self.sentences.len() { vec![Followup { mode: self.from(next), child: false }] } else { vec![] }
     }
 }

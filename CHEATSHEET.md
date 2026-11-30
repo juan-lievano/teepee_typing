@@ -13,7 +13,7 @@ Repo `~/Documents/Developing/teepee_typing`, data in `data/`. (last; x) = the mo
 |                   | &nbsp;&nbsp;`--list 200\|1k\|5k\|10k`       | word list (last; 200)                           |
 |                   | &nbsp;&nbsp;`--list literary-5k`            | from classic books: `-200\|1k\|5k\|10k\|25k`     |
 |                   | &nbsp;&nbsp;`--words 25`                    | drill length (last; 50)                         |
-|                   | `teepee lit`                                | last book; a line repeats under 95%             |
+|                   | `teepee lit`                                | last book; next lines faint, never repeats      |
 |                   | `teepee lit pride`                          | name, prefix or number                          |
 |                   | `--tag voyager`                             | any mode: sticky tag; repeatable; `none` clears |
 |                   | `--no-backspace`                            | any mode: sticky; Backspace dead, `Ctrl+W` works; `=false` undoes |
