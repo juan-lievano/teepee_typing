@@ -1,7 +1,9 @@
 """teepee-stats: the exercise you last played in one box, or one exercise in depth.
 
     teepee stats                       one box: the exercise of the last drill, its wpm per drill,
-                                       oldest left (a bar per drill up to 40, then 40 groups)
+                                       oldest left (a bar per drill while they fit the terminal's width,
+                                       then as many groups as fit), and
+                                       under it the mean of the last 100 drills at each of those bars
     teepee stats sprint                one exercise, every box on its drills only: the wpm bars, by day,
     teepee stats master --list english_10k    the three gaps, slow words, messy words, slowest and
     teepee stats lit --book quijote           fastest bigrams, the gap into each letter (off the home row)
@@ -11,7 +13,7 @@
                                        by time into a session, records, per list the spread (least, quartiles,
                                        most) of how many times each of its words has been typed
     --days N   look back N days (default: all)      --tag X   only drills tagged X
-    --bars N   at most N bars in the wpm diagram, in the same width: fewer are fatter (default: 40)
+    --bars N   at most N bars in the wpm diagram, in the same width: fewer are fatter (default: a column each)
     --open     also draw the master progress graph and open it in the image viewer
 
 An exercise is a mode on one source: sprint or master on a word list, literature on a book.
@@ -273,12 +275,13 @@ def drills_sql(a, mode, source):
 
 # ------------------------------------------------------------------ drawing
 
-BARS = 40   # most bars unless --bars says otherwise; past that many drills, that many groups
-BAR = 2     # columns wide
-WIDTH = BARS * (BAR + 1)   # columns the bars of a full diagram take, a gap after each; --bars cuts the same width otherwise
+BAR = 2     # columns a bar is wide, a gap after it, when the record is short enough for that
 RAMP = " ▁▂▃▄▅▆▇█"  # a cell filled by eighths from the bottom: the top of a bar lands within an eighth of a row
 PAD = 2     # columns between the box's edge and its contents
 MAX_ROWS = 20
+AXIS = 7    # columns of a diagram's line that are not bars: the label, the axis and the slack at the right
+MOVING_ROWS = 10   # the moving mean moves less than the drills do, so it gets half the height
+WINDOW = 100  # drills in the moving mean
 
 
 def slope(xs, ys):
@@ -291,19 +294,24 @@ def slope(xs, ys):
     return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx if sxx else None
 
 
-def histogram(vals, bars=BARS):
-    """Bars of `vals` (None for an empty group) on a wpm axis from 10 below the lowest bar to the
-    highest, both rounded out to multiples of 10, the row step the smallest of 1/2/5/10 that fits in MAX_ROWS rows, labels every 10.
-    The top cell of a bar is filled to the nearest eighth of a row. `bars` of them are as wide as BARS of BAR columns:
-    fewer are fatter (to the column, so some one wider than others), more are thinner, and past WIDTH / 2 they touch."""
-    edges = [round(i * WIDTH / bars) for i in range(len(vals) + 1)]
-    gap = 1 if WIDTH // bars >= 2 else 0
+def bar_room():
+    """Columns the bars of the wpm diagram may take: what the terminal leaves once the box and the axis are drawn."""
+    return max(30, columns() - AXIS - 2 * PAD - 2)
+
+
+def histogram(vals, bars, room, rows=MAX_ROWS, under=10):
+    """Bars of `vals` (None for an empty group) on a wpm axis from `under` below the lowest bar to the
+    highest, both rounded out to multiples of 10, the row step the smallest of 1/2/5/10 that fits in `rows` rows, labels every 10.
+    The top cell of a bar is filled to the nearest eighth of a row. `bars` of them fill `room` columns:
+    fewer are fatter (to the column, so some one wider than others), more are thinner, and under two columns each they touch."""
+    edges = [round(i * room / bars) for i in range(len(vals) + 1)]
+    gap = 1 if room // bars >= 2 else 0
     wide = [b - a - gap for a, b in zip(edges, edges[1:])]
     present = [v for v in vals if v is not None]
-    lo = max(0, int((min(present) - 10) // 10 * 10))
+    lo = max(0, int((min(present) - under) // 10 * 10))
     hi = int(-(-max(present) // 10) * 10)
     hi = max(hi, lo + 10)
-    step = next(s for s in (1, 2, 5, 10, 20, 50) if (hi - lo) / s <= MAX_ROWS)
+    step = next(s for s in (1, 2, 5, 10, 20, 50) if (hi - lo) / s <= rows)
     lines = []
     y = hi
     while y > lo:
@@ -311,7 +319,7 @@ def histogram(vals, bars=BARS):
         label = f"{y:>3.0f}" if y % (10 if step >= 5 else 5) == 0 else "   "
         lines.append(label + " │ " + (" " * gap).join(cells))
         y -= step
-    lines.append(f"{lo:>3.0f} └─" + "─" * (edges[-1] - gap) + "  ")   # the slack keeps the right edge off the bars
+    lines.append(f"{lo:>3.0f} └─" + "─" * (edges[-1] - gap) + " " * (1 + gap))   # the slack keeps the right edge off the bars
     return "\n".join(lines)
 
 
@@ -447,8 +455,9 @@ def beside(blocks, gap="     "):
 
 # ------------------------------------------------------------------ quick view
 # One box: the exercise of the last drill played, and its wpm in the order
-# the drills were typed: one bar per drill up to BARS drills, then BARS
-# equal groups of the record with the mean of each.
+# the drills were typed: one bar per drill while each can have a column (or up
+# to --bars), then that many equal groups of the record with the mean of each. Under it, column for
+# column, the mean of the last WINDOW drills as it stood at the end of each bar.
 
 def latest_exercise(con):
     """(mode, source) of the last drill that was not a practice rep; practice belongs to the drill that spawned it."""
@@ -463,22 +472,39 @@ def exercise_drills(drills: pl.DataFrame, mode, source):
                          & pl.col("outcome").is_in(["failed", "completed"])).sort("id")
 
 
+def rolling(vals, k):
+    """At each place the mean of the last `k` values up to it, fewer at the start; None where there is none yet."""
+    out = []
+    for i in range(len(vals)):
+        seg = [v for v in vals[max(0, i - k + 1): i + 1] if v is not None]
+        out.append(sum(seg) / len(seg) if seg else None)
+    return out
+
+
 def wpm_box(a, d, name, mode):
-    """(title, histogram) of an exercise's wpm in the order typed; None with fewer than two timed drills."""
+    """(title, the two diagrams) of an exercise's wpm in the order typed; None with fewer than two timed drills."""
     wpm = d["wpm"].drop_nulls()
     if wpm.len() < 2:
         return None
     n = d.height
-    means = binned(d["wpm"].to_list(), a.bars)
+    vals = d["wpm"].to_list()
     what = "lines" if mode == "literature" else "drills"
-    per_bar = "a bar per drill" if n <= a.bars else f"each bar the mean of ~{n / a.bars:.0f}"
-    title = f"{name} · {n} {what} · median {wpm.median():.0f} wpm · best {wpm.max():.0f} · {per_bar}"
     judged = d.filter(pl.col("wpm").is_not_null())
     trend = slope(judged["secs"].cum_sum().to_list(), judged["wpm"].to_list())   # secs: first key to last of each drill
-    if trend is not None:
-        title += f" · trend {3600 * trend:+.1f} wpm / hour typing"
-    return title + window(a), histogram(means, a.bars)
-
+    def title(per_bar):
+        return (f"{name} · {n} {what} · median {wpm.median():.0f} wpm · best {wpm.max():.0f} · {per_bar}"
+                + (f" · trend {3600 * trend:+.1f} wpm / hour typing" if trend is not None else "") + window(a))
+    # The box is never narrower than its title, so on a narrow terminal the bars fill what the title takes anyway.
+    room = max(bar_room(), len(title("each bar the mean of ~9.9")) + 2 - AXIS)
+    bars = min(a.bars or room, room)
+    means = binned(vals, bars)
+    moving = rolling(vals, WINDOW)
+    at_end = [moving[-(-(g + 1) * n // len(means)) - 1] for g in range(len(means))]   # as it stood at each bar's last drill
+    across = bars if a.bars else max(room // (BAR + 1), min(n, bars))   # a short record keeps bars of BAR columns, at the left
+    per_bar = f"a bar per {what[:-1]}" if n <= bars else f"each bar the mean of ~{n / bars:.{1 if n < 2 * bars else 0}f}"
+    body = (histogram(means, across, room) + f"\n\nmean of the last {WINDOW} {what} up to each point\n\n"
+            + histogram(at_end, across, room, MOVING_ROWS, 1))
+    return title(per_bar), body
 
 def quick(a, con, drills):
     mode, source = latest_exercise(con)
@@ -1006,11 +1032,13 @@ CLOUD_TRIES = 256     # ... drawn again, up to this many times in all, while the
 
 
 def count_ticks(at, most, across):
-    """The line of labels under a doubling scale: 1, 2, 4, 8 ..."""
-    line = [" "] * (across + 4)
+    """The line of labels under a doubling scale: 1, 2, 4, 8 ... A label that would run past the right edge is
+    moved left to end on it, so the line is never wider than the plot."""
+    line = [" "] * across
     n = 1
     while n <= most:
-        line[int(at(n) * across): int(at(n) * across) + len(str(n))] = str(n)
+        x = min(int(at(n) * across), across - len(str(n)))
+        line[x: x + len(str(n))] = str(n)
         n *= 2
     return "".join(line).rstrip()
 
@@ -1164,20 +1192,21 @@ def report(a):
     elif a.exercise:
         mode = MODES[a.exercise]
         source = a.book if mode == "literature" else a.list
+        played = [s for m, s in exercises(drills) if m == mode]
+        if not played:
+            print(f"no {mode} drills yet")
+            return
         if source is None:
-            played = [s for m, s in exercises(drills) if m == mode]
-            if not played:
-                print(f"no {mode} drills yet")
-                return
             source = played[0]
+        elif source not in played:
+            print(f"\nno {mode} drills on '{source}' · played: {', '.join(played)}\n")
+            return
         long_view(a, con, drills, mode, source)
     else:
         quick(a, con, drills)
 
 
 # ------------------------------------------------------------------ graph
-
-WINDOW = 100  # drills in the rolling window for the graph
 
 def graph(a, drills):
     import matplotlib
@@ -1193,13 +1222,6 @@ def graph(a, drills):
     words = m["words"].to_list()
     failed = [o == "failed" for o in m["outcome"].to_list()]
     win = WINDOW
-
-    def rolling(vals, k):
-        out = []
-        for i in range(len(vals)):
-            seg = [v for v in vals[max(0, i - k + 1): i + 1] if v is not None]
-            out.append(sum(seg) / len(seg) if seg else None)
-        return out
 
     surv = []
     for i in range(n):
@@ -1245,11 +1267,11 @@ def main() -> None:
     ap.add_argument("--full", action="store_true", help="the whole record: exercises compared, and what holds across them")
     ap.add_argument("--days", type=int, default=None, help="look back N days (default: all)")
     ap.add_argument("--tag")
-    ap.add_argument("--bars", type=int, default=BARS, help=f"most bars in the wpm diagram, in the same width (default: {BARS}, at most {WIDTH})")
+    ap.add_argument("--bars", type=int, default=None, help="most bars in the wpm diagram, in the same width (default and most: one per column the terminal has room for)")
     ap.add_argument("--open", action="store_true", help="also draw the master progress graph and open it in the image viewer")
     a = ap.parse_args()
-    if not 1 <= a.bars <= WIDTH:
-        ap.error(f"--bars must be between 1 and {WIDTH}")
+    if a.bars is not None and a.bars < 1:
+        ap.error("--bars must be at least 1")
     report(a)
 
 
