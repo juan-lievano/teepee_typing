@@ -45,7 +45,7 @@ Repo `~/Documents/Developing/teepee_typing`, data in `data/`. (last; x) = the mo
 |                   | &nbsp;&nbsp;`--to "THE END"`                | stop before                                     |
 |                   | &nbsp;&nbsp;`--lang es`                     | language (en)                                   |
 |                   | &nbsp;&nbsp;`--verse`                       | one verse per line                              |
-|                   | &nbsp;&nbsp;`--min-chars N` `--max-chars N` | drop shorter / longer lines                     |
+|                   | &nbsp;&nbsp;`--line-chars N` `--min-chars N` | cut sentences longer (100) / glue pieces shorter (20) |
 |   | ────────────────────────────────── | ─────────────────────────────────────────────── |
 | **Data**          | `teepee data`                               | data directory; `TEEPEE_DATA_DIR=…` overrides   |
 |                   | `teepee reset`                              | delete the database; books kept                 |

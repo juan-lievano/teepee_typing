@@ -12,17 +12,19 @@ use crate::mode::{Followup, Mode, Outcome, Strictness, Target, TargetKind};
 pub struct Literature {
     book: String,
     sentences: Arc<Vec<String>>,
+    /// Each chapter's first line and heading, in order.
+    chapters: Arc<Vec<(usize, String)>>,
     /// Index of the sentence this drill shows.
     start: usize,
 }
 
 impl Literature {
-    pub fn new(book: String, sentences: Arc<Vec<String>>, start: usize) -> Literature {
-        Literature { book, sentences, start }
+    pub fn new(book: String, sentences: Arc<Vec<String>>, chapters: Arc<Vec<(usize, String)>>, start: usize) -> Literature {
+        Literature { book, sentences, chapters, start }
     }
 
     fn from(&self, start: usize) -> Box<dyn Mode> {
-        Box::new(Literature::new(self.book.clone(), self.sentences.clone(), start))
+        Box::new(Literature::new(self.book.clone(), self.sentences.clone(), self.chapters.clone(), start))
     }
 }
 
@@ -32,7 +34,9 @@ impl Mode for Literature {
     }
 
     fn title(&self) -> String {
-        format!("{} · line {} of {}", self.book, self.start + 1, self.sentences.len())
+        let chapter = self.chapters.iter().rev().find(|(line, _)| *line <= self.start);
+        let chapter = chapter.map(|(_, heading)| format!(" · {heading}")).unwrap_or_default();
+        format!("{}{chapter} · line {} of {}", self.book, self.start + 1, self.sentences.len())
     }
 
     fn config(&self) -> Value {

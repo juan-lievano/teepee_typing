@@ -6,20 +6,25 @@
 
 Writes <data dir>/books/<name>.txt, one target per line, and <name>.json with
 the language, title and origin, which `teepee lit` records in the database's
-`sources` table. Prose becomes one clause per line, split at . ! ? , ; :
-so lines are verse-sized; with --verse, poetry becomes one verse per line.
+`sources` table. Prose becomes one sentence per line, and a sentence longer
+than --line-chars is cut at its , ; : into lines no longer than that; with
+--verse, poetry becomes one verse per line. A chapter heading is a line like
+any other, and the .json lists them so `teepee lit` can show the current one. Preparing a book again keeps your place: the .json's `resume` is the new
+line holding the first one you had not typed.
 
 The text starts at the first paragraph containing --from and stops before the
 first containing --to (Gutenberg's own header and licence are always cut;
 prefaces are not, so pass --from). Curly quotes, dashes and «» become ASCII;
 accented Latin letters and ¿¡ are kept, except in English (--lang en), where they
 become the plain letters nearest them (æ -> ae, é -> e); anything else non-ASCII becomes a
-space. Very short and very long sentences, headings and bracketed notes are
-dropped.
+space. Everything else between --from and --to is kept, footnotes and stage
+directions included; only a line with no letter in it (* * *) is dropped.
 """
 import argparse
 import json
+import bisect
 import re
+import sqlite3
 import sys
 import unicodedata
 import urllib.request
@@ -63,6 +68,8 @@ def normalise(text: str) -> str:
                  ("—", " - "), ("–", "-"), ("…", "..."), (" ", " ")]:
         text = text.replace(a, b)
     text = re.sub(r"\[\d+\]", "", text)  # footnote markers
+    text = re.sub(r"\[Illustration[^\]]*\]", "", text)  # a picture's caption is not the author's
+    text = text.replace("_", "")  # _italics_: the words stay
     text = unicodedata.normalize("NFC", text)  # what a keyboard produces: á is one char
     return "".join(c if c in KEEP or c == "\n" else " " for c in text)
 
@@ -79,53 +86,86 @@ def paragraphs(text: str) -> list[str]:
     return [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n\s*\n", text) if p.strip()]
 
 
+# A paragraph that is a chapter heading: CHAPTER 3. The Spouter-Inn. / Capítulo primero. Que trata de ... / Canto I
+HEADING = re.compile(r"(chapter|cap[ií]tulo|canto|prologue|pr[oó]logo|epilogue|ep[ií]logo)\b", re.I)
+MARK = "\0"  # prefix of a heading among the units: a line to type, and listed in the .json
+
+
+def is_heading(par: str) -> bool:
+    return len(par) <= 200 and bool(HEADING.match(par))
+
+
 def verse_lines(text: str) -> list[str]:
     """One target per line of verse. A lone line that does not end a sentence
-    is a heading (Inferno: Canto I) and is dropped."""
+    is a heading: a canto's is kept as one (MARK), any other is dropped."""
     out = []
     for block in re.split(r"\n\s*\n", text):
         lines = [l.strip() for l in block.split("\n") if l.strip()]
         if len(lines) == 1 and not re.search(r"""[.!?;]["')]?$""", lines[0]):
+            if is_heading(lines[0]):
+                out.append(MARK + lines[0])
             continue
         out.extend(lines)
     return out
 
 
-# A line of prose ends at . ! ? (plus a closing quote) before a capital or
-# ¿¡, or at , ; : regardless of what follows: clause-sized lines, like verse.
-# A piece shorter than `min_chars` is glued to the next one so no words are
-# lost ("Yes," he said, ...).
+# A sentence ends at . ! ? (plus a closing quote) before a capital or ¿¡ and
+# gets a line of its own. One longer than `line_chars` is cut at its ; : with
+# as many of those parts to a line as fit, and a part still too long at its
+# commas the same way. A line shorter than `min_chars` is glued to the next
+# one so no words are lost ("Yes," he said, ...).
 START = r'["\'(\[]?[¿¡]?["\'(\[]?[A-ZÁÉÍÓÚÜÑ]'
-BOUNDARY = re.compile(r'[.!?]["\')\]]?(\s+)(?=' + START + r')|[,;:]["\')\]]?(\s+)')
+BOUNDARY = re.compile(r'([.!?])["\')\]]?\s+(?=' + START + r')|([,;:])["\')\]]?\s+')
 
 
-def split_sentences(par: str, min_chars: int) -> list[str]:
-    parts, prev = [], 0
-    for m in BOUNDARY.finditer(par):
-        g = 1 if m.group(1) is not None else 2
-        parts.append(par[prev : m.start(g)])
-        prev = m.end(g)
-    parts.append(par[prev:])
+def pack(parts: list[str], line_chars: int) -> list[str]:
+    """Consecutive parts joined into lines of at most `line_chars`; a part longer than that stays whole."""
     out: list[str] = []
     for p in parts:
-        last = re.search(r"(\w+)\.$", out[-1]) if out else None
-        if out and (len(out[-1]) < min_chars or (last and last.group(1).lower() in ABBREV)):
-            out[-1] = out[-1] + " " + p
+        if out and len(out[-1]) + 1 + len(p) <= line_chars:
+            out[-1] += " " + p
         else:
             out.append(p)
+    return out
+
+
+def split_sentences(par: str, min_chars: int, line_chars: int) -> list[str]:
+    sentences: list[list[list[str]]] = [[[]]]  # sentence > part ending in ; or : > clause ending in a comma
+    prev = 0
+    for m in list(BOUNDARY.finditer(par)) + [None]:
+        piece = par[prev : m.start() if m else len(par)] + (m.group().rstrip() if m else "")
+        prev = m.end() if m else len(par)
+        sentences[-1][-1].append(piece)
+        word = re.search(r"(\w+)\.$", piece)
+        if not m or m.group(2) == ",":
+            continue
+        if m.group(2):
+            sentences[-1].append([])
+        elif not (word and word.group(1).lower() in ABBREV):  # "Mr." ends nothing
+            sentences.append([[]])
+    lines: list[str] = []
+    for sentence in sentences:
+        parts = [" ".join(clauses) for clauses in sentence if clauses]
+        if sum(map(len, parts)) + len(parts) - 1 <= line_chars:
+            lines.append(" ".join(parts))
+            continue
+        run: list[str] = []  # parts that fit a line, waiting to be packed together
+        for part, clauses in zip(parts, [c for c in sentence if c]):
+            if len(part) <= line_chars:
+                run.append(part)
+            else:
+                lines += pack(run, line_chars) + pack(clauses, line_chars)
+                run = []
+        lines += pack(run, line_chars)
+    out: list[str] = []
+    for l in lines:
+        if l and out and len(out[-1]) < min_chars:
+            out[-1] += " " + l
+        elif l:
+            out.append(l)
     if len(out) > 1 and len(out[-1]) < min_chars:
         out[-2:] = [out[-2] + " " + out[-1]]
     return [re.sub(r"^- ", "", s) for s in out]  # a dialogue dash is not part of the sentence
-
-
-def looks_like_text(s: str, verse: bool) -> bool:
-    """Drop front matter, captions and headings that survive the split."""
-    if "[" in s or "]" in s or "_" in s or "*" in s:
-        return False
-    if not verse and not re.search(r"""[.!?,;:]["')]?$""", s):
-        return False
-    letters = [c for c in s if c.isalpha()]
-    return bool(letters) and sum(c.isupper() for c in letters) / len(letters) < 0.5
 
 
 def window(pars: list[str], start: str | None, stop: str | None) -> list[str]:
@@ -136,7 +176,51 @@ def window(pars: list[str], start: str | None, stop: str | None) -> list[str]:
         return hits[0]
     lo = find(start) if start else 0
     hi = find(stop) if stop else len(pars)
+    if lo and pars[lo - 1].startswith(MARK):
+        lo -= 1  # the heading of the chapter --from opens
     return pars[lo:hi]
+
+
+def old_place(txt, meta: dict) -> str | None:
+    """The first line not yet typed of the book as it was last prepared, None
+    when nothing was typed. Same rule as `teepee lit`: drills since the file
+    was written count, and before any, the place carried over last time."""
+    if not txt.exists():
+        return None
+    lines = [l.strip() for l in txt.read_text().splitlines() if l.strip()]
+    nxt = meta.get("resume") or 0
+    db = data_dir() / "teepee.db"
+    if db.exists():
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        prefix = f"{txt.stem}#"
+        (done,) = con.execute(
+            "SELECT MAX(CAST(substr(t.source_ref, ?2) AS INTEGER)) FROM targets t JOIN drills d ON d.id = t.drill_id"
+            " WHERE t.kind = 'sentence' AND t.completed_at_ns IS NOT NULL"
+            " AND substr(t.source_ref, 1, ?3) = ?1 AND d.started_at_ms >= ?4",
+            (prefix, len(prefix) + 1, len(prefix), txt.stat().st_mtime_ns // 1_000_000),
+        ).fetchone()
+        con.close()
+        if done is not None:
+            nxt = done + 1
+    if nxt == 0:
+        return None
+    return "\n".join(lines[:nxt]) + "\n" + (lines[nxt] if nxt < len(lines) else "")
+
+
+def new_place(place: str, kept: list[str]) -> int:
+    """The line of `kept` holding the start of the old first untyped line:
+    the occurrence of its opening words nearest to as much text as was typed."""
+    typed, _, needle = place.rpartition("\n")
+    if not needle:
+        return len(kept)
+    starts, n = [], 0
+    for s in kept:
+        starts.append(n)
+        n += len(s) + 1
+    text = " ".join(kept)
+    hits = [m.start() for m in re.finditer(re.escape(needle[:30]), text)]
+    at = min(hits, key=lambda h: abs(h - len(typed))) if hits else min(len(typed), n - 1)
+    return bisect.bisect_right(starts, at) - 1
 
 
 def main() -> None:
@@ -147,12 +231,14 @@ def main() -> None:
     ap.add_argument("--from", dest="start", metavar="TEXT", help="begin at the first paragraph containing TEXT")
     ap.add_argument("--to", dest="stop", metavar="TEXT", help="stop before the first paragraph containing TEXT")
     ap.add_argument("--verse", action="store_true", help="poetry: one verse per line instead of one sentence")
-    ap.add_argument("--min-chars", type=int, default=20)
-    ap.add_argument("--max-chars", type=int, default=300)
+    ap.add_argument("--min-chars", type=int, default=20, help="glue a shorter piece to the next one of its paragraph (default 20)")
+    ap.add_argument("--line-chars", type=int, default=100, help="cut a longer sentence at its , ; : into lines up to this long (default 100)")
     a = ap.parse_args()
 
     raw = fetch(a.source)
-    title = header(raw, "Title")
+    out = data_dir() / "books" / f"{a.name}.txt"
+    old = json.loads(out.with_suffix(".json").read_text()) if out.with_suffix(".json").exists() else {}
+    title = header(raw, "Title") or old.get("title")  # a mirror's copy has no header
     if translator := header(raw, "Translator"):
         title = f"{title} ({translator})"
     text = strip_gutenberg(raw)
@@ -163,12 +249,22 @@ def main() -> None:
     if verse:
         units = window(verse_lines(text), a.start, a.stop)
     else:
-        units = [s for p in window(paragraphs(text), a.start, a.stop) for s in split_sentences(p, a.min_chars)]
-    kept = [s for s in units if a.min_chars <= len(s) <= a.max_chars and looks_like_text(s, verse)]
+        pars = [MARK + p if is_heading(p) else p for p in paragraphs(text)]
+        units = [s for p in window(pars, a.start, a.stop)
+                 for s in ([p] if p.startswith(MARK) else split_sentences(p, a.min_chars, a.line_chars))]
+    kept: list[str] = []
+    chapters: list[tuple[int, str]] = []  # (line it starts at, heading)
+    for s in units:
+        if s.startswith(MARK):
+            chapters.append((len(kept), s[1:].rstrip(".")))
+            kept.append(s[1:])
+        elif any(c.isalpha() for c in s):
+            kept.append(s)
     if not kept:
         sys.exit("nothing kept")
-    out = data_dir() / "books" / f"{a.name}.txt"
     out.parent.mkdir(parents=True, exist_ok=True)
+    place = old_place(out, old)
+    resume = new_place(place, kept) if place is not None else 0
     out.write_text("\n".join(kept) + "\n")
     meta = {
         "name": a.name,
@@ -179,10 +275,14 @@ def main() -> None:
         "to": a.stop,
         "unit": "line" if verse else "sentence",
         "sentences": len(kept),
+        "chapters": chapters,
+        "resume": resume,
     }
     out.with_suffix(".json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n")
-    print(f"{out}: {len(kept)} {meta['unit']}s kept of {len(units)} ({a.lang}, {title})", file=sys.stderr)
-    for s in kept[:3]:
+    print(f"{out}: {len(kept)} {meta['unit']}s kept of {len(units)}, {len(chapters)} chapters ({a.lang}, {title})", file=sys.stderr)
+    if resume:
+        print(f"you were at line {resume + 1}:", file=sys.stderr)
+    for s in kept[resume : resume + 3]:
         print(f"  {s}", file=sys.stderr)
 
 

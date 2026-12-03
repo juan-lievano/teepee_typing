@@ -67,7 +67,7 @@ enum Cmd {
         #[arg(long, value_parser = positive)]
         words: Option<usize>,
     },
-    /// Type a book one line at a time: a clause of prose, a verse of poetry.
+    /// Type a book one line at a time: a sentence of prose (a long one in parts), a verse of poetry.
     Lit {
         /// Book name (or a unique prefix of it). Omit it for the book last
         /// typed; with none yet, pick from a list.
@@ -217,12 +217,13 @@ fn main() -> Result<()> {
             let (lines, mtime_ms) = read_book(&book)?;
             let meta = book_meta(&book);
             store.register_source(&book, "book", meta.lang.as_deref(), meta.title.as_deref(), meta.origin.as_deref())?;
-            let start = store.last_completed_sentence(&book, mtime_ms)?.map_or(0, |i| i + 1);
+            // Nothing typed since the book was last prepared: the place carried over from before.
+            let start = store.last_completed_sentence(&book, mtime_ms)?.map_or(meta.resume, |i| i + 1);
             if start >= lines.len() {
                 println!("{book}: all {} lines done", lines.len());
                 return Ok(());
             }
-            let mode = Literature::new(book, Arc::new(lines), start);
+            let mode = Literature::new(book, Arc::new(lines), Arc::new(meta.chapters), start);
             run(store, tags, afk, no_backspace, vec![Box::new(mode)])
         }
     }
@@ -275,7 +276,7 @@ fn list_books(store: &Store) -> Result<Vec<String>> {
     for (i, n) in names.iter().enumerate() {
         let (lines, mtime_ms) = read_book(n)?;
         let meta = book_meta(n);
-        let done = store.last_completed_sentence(n, mtime_ms)?.map_or(0, |i| i + 1);
+        let done = store.last_completed_sentence(n, mtime_ms)?.map_or(meta.resume, |i| i + 1);
         println!(
             "{:>2}  {n:<12} {:<4} {:>5} lines, {done} done   {}",
             i + 1,
@@ -363,6 +364,12 @@ struct BookMeta {
     lang: Option<String>,
     title: Option<String>,
     origin: Option<String>,
+    /// Each chapter's first line and heading.
+    #[serde(default)]
+    chapters: Vec<(usize, String)>,
+    /// The line to start at until one is typed: where the reader was when the book was prepared again.
+    #[serde(default)]
+    resume: usize,
 }
 
 fn book_meta(name: &str) -> BookMeta {

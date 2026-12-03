@@ -149,10 +149,13 @@ teepee journal               # the practice wall: a column per week, a cell per 
                              # 2 minutes typed (first key to last of every drill, practice reps included)
 teepee book 2000 --name quijote --lang es --from "En un lugar de la Mancha"
                              # a Gutenberg text into data/books/<name>.txt (one target per
-                             # line: a clause of prose, split at . ! ? , ; : so lines are
-                             # verse-sized, or with --verse one verse of poetry) plus
-                             # <name>.json (language, title); --from skips the front matter,
-                             # --to stops before a phrase
+                             # line: a sentence of prose, one over --line-chars (100) cut
+                             # at its ; : and then its commas, or with --verse one verse of
+                             # poetry) plus <name>.json (language, title, where each chapter
+                             # starts: its heading is a line to type and `teepee lit`
+                             # shows the current one); --from skips the
+                             # front matter, --to stops before a phrase; preparing a book
+                             # again keeps your place
 ```
 
 Books prepared so far: `dante` (Longfellow's verse translation, Gutenberg 1004,
