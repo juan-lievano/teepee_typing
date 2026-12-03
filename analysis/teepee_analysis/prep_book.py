@@ -3,12 +3,16 @@
     teepee-book 2000 --name quijote --lang es --from "En un lugar de la Mancha"
     teepee-book ./book.txt --name pride --from "It is a truth"
     teepee-book 1004 --name dante --verse --from "Midway upon the journey"
+    teepee-book 1532 --name lear --play --from "SCENE I. A Room"
 
 Writes <data dir>/books/<name>.txt, one target per line, and <name>.json with
 the language, title and origin, which `teepee lit` records in the database's
 `sources` table. Prose becomes one sentence per line, and a sentence longer
 than --line-chars is cut at its , ; : into lines no longer than that; with
---verse, poetry becomes one verse per line. A chapter heading is a line like
+--verse, poetry becomes one verse per line. With --play every line of the
+source is a line, stage directions too, and a speaker's name opens the first
+line of the speech in ordinary capitals (KENT. -> Kent. I thought ...); acts
+and scenes are the chapters. A chapter heading is a line like
 any other, and the .json lists them so `teepee lit` can show the current one. Preparing a book again keeps your place: the .json's `resume` is the new
 line holding the first one you had not typed.
 
@@ -105,6 +109,24 @@ def verse_lines(text: str) -> list[str]:
             if is_heading(lines[0]):
                 out.append(MARK + lines[0])
             continue
+        out.extend(lines)
+    return out
+
+
+PLAY_HEADING = re.compile(r"(ACT|SCENE|PROLOGUE|EPILOGUE)\b")
+SPEAKER = re.compile(r"[A-Z][A-Z ,&'-]*\.")
+
+
+def play_lines(text: str) -> list[str]:
+    """One target per line of a play, nothing dropped. A speaker's name alone on a line (KENT.) is
+    put before the line that follows it; an act's or scene's heading is kept as one (MARK)."""
+    out = []
+    for block in re.split(r"\n\s*\n", text):
+        lines = [l.strip() for l in block.split("\n") if l.strip()]
+        if len(lines) == 1 and PLAY_HEADING.match(lines[0]):
+            lines = [MARK + lines[0]]
+        elif len(lines) > 1 and SPEAKER.fullmatch(lines[0]):
+            lines[:2] = [lines[0].title() + " " + lines[1]]
         out.extend(lines)
     return out
 
@@ -231,6 +253,7 @@ def main() -> None:
     ap.add_argument("--from", dest="start", metavar="TEXT", help="begin at the first paragraph containing TEXT")
     ap.add_argument("--to", dest="stop", metavar="TEXT", help="stop before the first paragraph containing TEXT")
     ap.add_argument("--verse", action="store_true", help="poetry: one verse per line instead of one sentence")
+    ap.add_argument("--play", action="store_true", help="a play: one line per line, speakers' names on their speeches, acts and scenes as chapters")
     ap.add_argument("--min-chars", type=int, default=20, help="glue a shorter piece to the next one of its paragraph (default 20)")
     ap.add_argument("--line-chars", type=int, default=100, help="cut a longer sentence at its , ; : into lines up to this long (default 100)")
     a = ap.parse_args()
@@ -245,18 +268,24 @@ def main() -> None:
     if a.lang == "en":
         text = fold(text)   # a name or loan word's accent is not worth a dead key; other languages keep theirs
     text = normalise(text)
-    verse = a.verse
+    verse = a.verse or a.play
     if verse:
-        units = window(verse_lines(text), a.start, a.stop)
+        units = window((play_lines if a.play else verse_lines)(text), a.start, a.stop)
     else:
         pars = [MARK + p if is_heading(p) else p for p in paragraphs(text)]
         units = [s for p in window(pars, a.start, a.stop)
                  for s in ([p] if p.startswith(MARK) else split_sentences(p, a.min_chars, a.line_chars))]
     kept: list[str] = []
     chapters: list[tuple[int, str]] = []  # (line it starts at, heading)
+    act = ""
     for s in units:
         if s.startswith(MARK):
-            chapters.append((len(kept), s[1:].rstrip(".")))
+            name = s[1:].rstrip(".")
+            if a.play and name.startswith("ACT"):
+                act = name
+            elif a.play and act:
+                name = f"{act}, {name}"  # a scene's number means nothing without its act
+            chapters.append((len(kept), name))
             kept.append(s[1:])
         elif any(c.isalpha() for c in s):
             kept.append(s)
