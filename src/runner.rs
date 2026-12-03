@@ -677,6 +677,14 @@ fn draw(f: &mut ratatui::Frame, d: &Drill) {
     let first = caret_line.saturating_sub(1).min(all.len().saturating_sub(VISIBLE_LINES));
     let window: Vec<Line<'static>> = all.into_iter().skip(first).take(VISIBLE_LINES).collect();
     let mut lines: Vec<Line<'static>> = Vec::new();
+    // Who speaks, on a row of its own that stays while the text scrolls under it.
+    if let Some(label) = &d.targets[d.cur].label {
+        lines.push(Line::from(label.clone()).fg(theme::MAIN));
+        for _ in 0..LINE_GAP {
+            lines.push(Line::default());
+        }
+    }
+    let label_rows = lines.len() as u16;
     for (i, l) in window.into_iter().enumerate() {
         if i > 0 {
             for _ in 0..LINE_GAP {
@@ -699,7 +707,7 @@ fn draw(f: &mut ratatui::Frame, d: &Drill) {
     f.render_widget(Paragraph::new(lines), text_area);
     // The caret is a block painted over the next character's cell, not the
     // terminal's cursor, which flickers as each frame hides and shows it.
-    let caret_y = text_area.y + (caret_line - first) as u16 * (1 + LINE_GAP);
+    let caret_y = text_area.y + label_rows + (caret_line - first) as u16 * (1 + LINE_GAP);
     if d.caret
         && caret_y < text_area.y + text_h
         && let Some(cell) = f.buffer_mut().cell_mut((text_area.x + caret_col as u16, caret_y))
@@ -783,8 +791,9 @@ fn style(g: Glyph, faded: bool) -> Style {
     }
 }
 
-/// Glyph state of each expected character in target `i`.
-fn glyphs(d: &Drill, i: usize) -> Vec<(char, Glyph)> {
+/// Glyph state of each expected character in target `i`, and whether the row ends after it.
+fn glyphs(d: &Drill, i: usize) -> Vec<(char, Glyph, bool)> {
+    let breaks = &d.targets[i].breaks;
     let exp = &d.expected[i];
     // In the current target: the next expected character, and the letters
     // typed past the end of the word, drawn in red between it and its space.
@@ -794,18 +803,21 @@ fn glyphs(d: &Drill, i: usize) -> Vec<(char, Glyph)> {
     let mut out = Vec::with_capacity(exp.len() + extra.len());
     for (p, &c) in exp.iter().enumerate() {
         if p == extra_at {
-            out.extend(extra.iter().map(|&t| (t, Glyph::Wrong)));
+            out.extend(extra.iter().map(|&t| (t, Glyph::Wrong, false)));
         }
         if let Some(span) = d.wrong_spans.iter().find(|w| w.target == i && w.start <= p && p < w.end) {
             // A word submitted wrong stays on screen as typed, in red; letters
             // never typed stay faint, extra letters are appended.
             match span.typed.get(p - span.start) {
-                Some(&t) => out.push((t, Glyph::Wrong)),
-                None => out.push((c, Glyph::Pending)),
+                Some(&t) => out.push((t, Glyph::Wrong, false)),
+                None => out.push((c, Glyph::Pending, false)),
             }
             if p + 1 == span.end {
                 let extra = span.typed.get(span.end - span.start..).unwrap_or(&[]);
-                out.extend(extra.iter().map(|&t| (t, Glyph::Wrong)));
+                out.extend(extra.iter().map(|&t| (t, Glyph::Wrong, false)));
+            }
+            if breaks.contains(&p) {
+                out.last_mut().unwrap().2 = true;
             }
             continue;
         }
@@ -827,10 +839,10 @@ fn glyphs(d: &Drill, i: usize) -> Vec<(char, Glyph)> {
             Glyph::Cursor if c == ' ' && d.hesitating() => '·',
             _ => c,
         };
-        out.push((shown, g));
+        out.push((shown, g, breaks.contains(&p)));
     }
     if extra_at == exp.len() {
-        out.extend(extra.iter().map(|&t| (t, Glyph::Wrong)));
+        out.extend(extra.iter().map(|&t| (t, Glyph::Wrong, false)));
     }
     out
 }
@@ -842,7 +854,8 @@ fn glyphs(d: &Drill, i: usize) -> Vec<(char, Glyph)> {
 fn wrap(d: &Drill, width: usize) -> (Vec<Line<'static>>, usize, usize) {
     let faded = d.settle_last_input.is_some();
     // Tokens are "word plus trailing space"; a line never breaks inside one.
-    let mut tokens: Vec<(usize, Vec<(char, Glyph)>)> = Vec::new();
+    // A token whose last glyph ends a row (a verse's line end) is the last one on its line.
+    let mut tokens: Vec<(usize, Vec<(char, Glyph, bool)>)> = Vec::new();
     let shown: Vec<usize> = match d.targets[d.cur].kind {
         TargetKind::Word => (0..d.targets.len()).collect(),
         TargetKind::Sentence => vec![d.cur],
@@ -850,9 +863,9 @@ fn wrap(d: &Drill, width: usize) -> (Vec<Line<'static>>, usize, usize) {
     for i in shown {
         let mut tok = Vec::new();
         for g in glyphs(d, i) {
-            let is_space = g.0 == ' ';
+            let ends = g.0 == ' ' || g.2;
             tok.push(g);
-            if is_space {
+            if ends {
                 tokens.push((i, std::mem::take(&mut tok)));
             }
         }
@@ -865,12 +878,14 @@ fn wrap(d: &Drill, width: usize) -> (Vec<Line<'static>>, usize, usize) {
     let mut col = 0usize;
     let mut caret = None;
     let mut cur_end = (0, 0);
+    let mut row_ended = false;
     for (target, tok) in tokens {
-        if col > 0 && col + tok.len() > width {
+        if col > 0 && (row_ended || col + tok.len() > width) {
             lines.push(Vec::new());
             col = 0;
         }
-        for (c, g) in tok {
+        row_ended = tok.last().is_some_and(|g| g.2);
+        for (c, g, _) in tok {
             if g == Glyph::Cursor {
                 caret = Some((lines.len() - 1, col));
             }

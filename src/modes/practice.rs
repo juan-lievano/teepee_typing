@@ -47,7 +47,7 @@ impl Mode for Practice {
 
     fn targets(&mut self) -> Vec<Target> {
         (0..self.reps)
-            .map(|_| Target { text: self.word.clone(), kind: TargetKind::Word, source_ref: self.source_ref.clone() })
+            .map(|_| Target { text: self.word.clone(), kind: TargetKind::Word, source_ref: self.source_ref.clone(), label: None, breaks: vec![] })
             .collect()
     }
 

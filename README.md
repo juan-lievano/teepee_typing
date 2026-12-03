@@ -155,8 +155,8 @@ teepee book 2000 --name quijote --lang es --from "En un lugar de la Mancha"
                              # starts: its heading is a line to type and `teepee lit`
                              # shows the current one); --from skips the
                              # front matter, --to stops before a phrase; preparing a book
-                             # again keeps your place; --play for a play (a line per line, the
-                             # speaker's name on the first line of each speech)
+                             # again keeps your place; --play for a play (verse a few lines at a time and
+                             # shown as verse, the speaker's name shown and not typed)
 ```
 
 Books prepared so far: `dante` (Longfellow's verse translation, Gutenberg 1004,

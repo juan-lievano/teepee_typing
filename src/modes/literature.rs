@@ -1,4 +1,5 @@
-//! A book, one line per drill, shown alone. Think time (shown → first key) and typing time are
+//! A book, one line per drill, shown alone. A play's line carries its speaker, shown above it
+//! and not typed, and is laid out in the rows of its verse. Think time (shown → first key) and typing time are
 //! both recoverable from the data. Wrong words are let through (lenient
 //! strictness) and the book moves on whatever the line looked like: nothing
 //! is practised and nothing is repeated.
@@ -44,10 +45,24 @@ impl Mode for Literature {
     }
 
     fn targets(&mut self) -> Vec<Target> {
+        // A line of the book file with tabs in it is a label (may be empty)
+        // and then the rows it is shown as; one without is all text.
+        let line = &self.sentences[self.start];
+        let (label, rows) = line.split_once('\t').unwrap_or(("", line));
+        let mut breaks = Vec::new();
+        let mut at = 0;
+        for row in rows.split('\t') {
+            at += row.chars().count();
+            breaks.push(at);   // the space after this row
+            at += 1;
+        }
+        breaks.pop();          // the last row ends the text
         vec![Target {
-            text: self.sentences[self.start].clone(),
+            text: rows.replace('\t', " "),
             kind: TargetKind::Sentence,
             source_ref: Some(format!("{}#{}", self.book, self.start)),
+            label: (!label.is_empty()).then(|| label.to_string()),
+            breaks,
         }]
     }
 

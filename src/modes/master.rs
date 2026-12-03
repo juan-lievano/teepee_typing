@@ -46,6 +46,8 @@ impl Mode for Master {
                     text: w.to_string(),
                     kind: TargetKind::Word,
                     source_ref: Some(format!("{}#{}", self.list.name, rank)),
+                    label: None,
+                    breaks: vec![],
                 }
             })
             .collect()

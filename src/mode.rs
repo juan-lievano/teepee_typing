@@ -29,6 +29,11 @@ pub struct Target {
     pub kind: TargetKind,
     /// Where this came from, e.g. `english_10k#412` or `pride#1037`.
     pub source_ref: Option<String>,
+    /// Shown above the text and never typed: who speaks the line of a play.
+    pub label: Option<String>,
+    /// Positions in the text of the spaces that end a row on screen: a
+    /// verse's line ends. Each is typed as the space it is.
+    pub breaks: Vec<usize>,
 }
 
 impl Target {

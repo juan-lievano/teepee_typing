@@ -347,7 +347,7 @@ fn read_book(name: &str) -> Result<(Vec<String>, i64)> {
     let path = paths::books_dir().join(format!("{name}.txt"));
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("reading {} (see `teepee books`)", path.display()))?;
-    let lines: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
+    let lines: Vec<String> = text.lines().map(|l| l.trim_matches(' ')).filter(|l| !l.is_empty()).map(String::from).collect();
     if lines.is_empty() {
         bail!("{} has no sentences", path.display());
     }

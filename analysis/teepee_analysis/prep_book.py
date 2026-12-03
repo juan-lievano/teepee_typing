@@ -9,10 +9,10 @@ Writes <data dir>/books/<name>.txt, one target per line, and <name>.json with
 the language, title and origin, which `teepee lit` records in the database's
 `sources` table. Prose becomes one sentence per line, and a sentence longer
 than --line-chars is cut at its , ; : into lines no longer than that; with
---verse, poetry becomes one verse per line. With --play every line of the
-source is a line, stage directions too, and a speaker's name opens the first
-line of the speech in ordinary capitals (KENT. -> Kent. I thought ...); acts
-and scenes are the chapters. A chapter heading is a line like
+--verse, poetry becomes one verse per line. With --play nothing is dropped, stage
+directions included: a speech in verse becomes a few of its lines at a time,
+shown as verse, a speech in prose is cut like a book's, the speaker's name is
+shown above and not typed, and acts and scenes are the chapters. A chapter heading is a line like
 any other, and the .json lists them so `teepee lit` can show the current one. Preparing a book again keeps your place: the .json's `resume` is the new
 line holding the first one you had not typed.
 
@@ -113,24 +113,6 @@ def verse_lines(text: str) -> list[str]:
     return out
 
 
-PLAY_HEADING = re.compile(r"(ACT|SCENE|PROLOGUE|EPILOGUE)\b")
-SPEAKER = re.compile(r"[A-Z][A-Z ,&'-]*\.")
-
-
-def play_lines(text: str) -> list[str]:
-    """One target per line of a play, nothing dropped. A speaker's name alone on a line (KENT.) is
-    put before the line that follows it; an act's or scene's heading is kept as one (MARK)."""
-    out = []
-    for block in re.split(r"\n\s*\n", text):
-        lines = [l.strip() for l in block.split("\n") if l.strip()]
-        if len(lines) == 1 and PLAY_HEADING.match(lines[0]):
-            lines = [MARK + lines[0]]
-        elif len(lines) > 1 and SPEAKER.fullmatch(lines[0]):
-            lines[:2] = [lines[0].title() + " " + lines[1]]
-        out.extend(lines)
-    return out
-
-
 # A sentence ends at . ! ? (plus a closing quote) before a capital or ¿¡ and
 # gets a line of its own. One longer than `line_chars` is cut at its ; : with
 # as many of those parts to a line as fit, and a part still too long at its
@@ -190,6 +172,43 @@ def split_sentences(par: str, min_chars: int, line_chars: int) -> list[str]:
     return [re.sub(r"^- ", "", s) for s in out]  # a dialogue dash is not part of the sentence
 
 
+PLAY_HEADING = re.compile(r"(ACT|SCENE|PROLOGUE|EPILOGUE)\b")
+SPEAKER = re.compile(r"[A-Z][A-Z ,&'-]*( and [A-Z][A-Z ,&'-]*)*\.")
+ROW_ENDS_CLAUSE = re.compile(r"""[.!?;:]["')\]]?$""")
+
+
+def play_lines(text: str, min_chars: int, line_chars: int) -> list[str]:
+    """The targets of a play, nothing dropped. A speech in verse (every line opens with a capital)
+    is cut where a line ends in . ! ? ; : once it has 0.7 of `line_chars`, and before 1.5 of it anyway; its
+    lines are the rows of the target, tab-separated. A speech in prose is cut like a book's. The
+    speaker's name, alone on the line above, goes before the first tab of each of the speech's
+    targets: shown, not typed. An act's or scene's heading is kept as one (MARK)."""
+    out = []
+    for block in re.split(r"\n\s*\n", text):
+        rows = [l.strip() for l in block.split("\n") if l.strip()]
+        if len(rows) == 1 and PLAY_HEADING.match(rows[0]):
+            out.append(MARK + rows[0])
+            continue
+        speaker = ""
+        if len(rows) > 1 and SPEAKER.fullmatch(rows[0]):
+            speaker, rows = rows[0].rstrip("."), rows[1:]
+        if all(re.match(r"\W*[A-Z]", r) for r in rows):
+            targets, cur = [], []
+            for n, row in enumerate(rows):
+                cur.append(row)
+                size = sum(map(len, cur)) + len(cur) - 1
+                full = n + 1 < len(rows) and size + 1 + len(rows[n + 1]) > 1.5 * line_chars
+                if full or (size >= 0.7 * line_chars and ROW_ENDS_CLAUSE.search(row)):
+                    targets.append("\t".join(cur))
+                    cur = []
+            if cur:
+                targets.append("\t".join(cur))
+        else:
+            targets = split_sentences(" ".join(rows), min_chars, line_chars)
+        out.extend(f"{speaker}\t{t}" if speaker or "\t" in t else t for t in targets)
+    return out
+
+
 def window(pars: list[str], start: str | None, stop: str | None) -> list[str]:
     def find(phrase: str) -> int:
         hits = [i for i, p in enumerate(pars) if phrase in p]
@@ -209,7 +228,7 @@ def old_place(txt, meta: dict) -> str | None:
     was written count, and before any, the place carried over last time."""
     if not txt.exists():
         return None
-    lines = [l.strip() for l in txt.read_text().splitlines() if l.strip()]
+    lines = [l.strip() for l in txt.read_text().replace("\t", " ").splitlines() if l.strip()]
     nxt = meta.get("resume") or 0
     db = data_dir() / "teepee.db"
     if db.exists():
@@ -236,6 +255,7 @@ def new_place(place: str, kept: list[str]) -> int:
     if not needle:
         return len(kept)
     starts, n = [], 0
+    kept = [s.replace("\t", " ").strip() for s in kept]
     for s in kept:
         starts.append(n)
         n += len(s) + 1
@@ -253,7 +273,7 @@ def main() -> None:
     ap.add_argument("--from", dest="start", metavar="TEXT", help="begin at the first paragraph containing TEXT")
     ap.add_argument("--to", dest="stop", metavar="TEXT", help="stop before the first paragraph containing TEXT")
     ap.add_argument("--verse", action="store_true", help="poetry: one verse per line instead of one sentence")
-    ap.add_argument("--play", action="store_true", help="a play: one line per line, speakers' names on their speeches, acts and scenes as chapters")
+    ap.add_argument("--play", action="store_true", help="a play: speeches a few lines at a time, speakers shown and not typed, acts and scenes as chapters")
     ap.add_argument("--min-chars", type=int, default=20, help="glue a shorter piece to the next one of its paragraph (default 20)")
     ap.add_argument("--line-chars", type=int, default=100, help="cut a longer sentence at its , ; : into lines up to this long (default 100)")
     a = ap.parse_args()
@@ -270,7 +290,7 @@ def main() -> None:
     text = normalise(text)
     verse = a.verse or a.play
     if verse:
-        units = window((play_lines if a.play else verse_lines)(text), a.start, a.stop)
+        units = window(play_lines(text, a.min_chars, a.line_chars) if a.play else verse_lines(text), a.start, a.stop)
     else:
         pars = [MARK + p if is_heading(p) else p for p in paragraphs(text)]
         units = [s for p in window(pars, a.start, a.stop)
@@ -312,7 +332,7 @@ def main() -> None:
     if resume:
         print(f"you were at line {resume + 1}:", file=sys.stderr)
     for s in kept[resume : resume + 3]:
-        print(f"  {s}", file=sys.stderr)
+        print("  " + s.replace("\t", " / "), file=sys.stderr)
 
 
 if __name__ == "__main__":
