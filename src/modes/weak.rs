@@ -22,10 +22,15 @@ pub const PRIOR_TRIES: f64 = 10.0;
 pub const SPRINTS: usize = 100;
 
 fn sprint_line(wpms: &[f64]) -> Option<String> {
+    if wpms.is_empty() {
+        return None;
+    }
     let recent = &wpms[..wpms.len().min(SPRINTS)];
-    let best = wpms.iter().copied().reduce(f64::max)?;
     let mean = recent.iter().sum::<f64>() / recent.len() as f64;
-    Some(format!("sprints: mean of last {} {mean:.0}, best {best:.0}", recent.len()))
+    let mut best = wpms.to_vec();
+    best.sort_by(|a, b| b.total_cmp(a));
+    let best: Vec<String> = best.iter().take(3).map(|w| format!("{w:.0}")).collect();
+    Some(format!("sprint μ{} {mean:.0} · best {}", recent.len(), best.join(", ")))
 }
 
 pub struct Missed {
@@ -92,7 +97,7 @@ impl Weak {
     }
 
     /// `wpms` is the wpm of the list's completed sprints, newest first: their
-    /// mean over the last `SPRINTS` and their best go under each result.
+    /// mean over the last `SPRINTS` and their three best go under each result.
     pub fn against(mut self, wpms: &[f64]) -> Weak {
         self.sprints = sprint_line(wpms).map(Arc::from);
         self
@@ -198,8 +203,8 @@ mod tests {
     fn the_sprint_line_is_the_newest_hundred_and_the_best_of_all() {
         let mut wpms = vec![90.0; 100];
         wpms.push(130.0); // the oldest: outside the mean, still the best
-        assert_eq!(sprint_line(&wpms).unwrap(), "sprints: mean of last 100 90, best 130");
-        assert_eq!(sprint_line(&[80.0, 100.0]).unwrap(), "sprints: mean of last 2 90, best 100");
+        assert_eq!(sprint_line(&wpms).unwrap(), "sprint μ100 90 · best 130, 90, 90");
+        assert_eq!(sprint_line(&[80.0, 100.0]).unwrap(), "sprint μ2 90 · best 100, 80");
         assert_eq!(sprint_line(&[]), None);
     }
 

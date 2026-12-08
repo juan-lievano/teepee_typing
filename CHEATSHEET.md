@@ -27,7 +27,7 @@ Repo `~/Documents/Developing/teepee_typing`, data in `data/`. (last; x) = the mo
 |                   | `Backspace`                                 | fix; goes back a word (sprint, lit); shows a caret |
 |                   | `Alt/Ctrl+Backspace`, `Ctrl+W`              | delete the word, or the one before (sprint, lit) |
 |                   | &nbsp;after a fail | keys ignored until hands are still 0.4 s        |
-|                   | &nbsp;after a drill typed to its end | wpm, %, missed; mean of the last 100 like it, best 3, last 3 |
+|                   | &nbsp;after a drill typed to its end | wpm, %, missed; `μ100` mean of the last 100 like it, best 3, last 3 |
 |   | ────────────────────────────────── | ─────────────────────────────────────────────── |
 | **Stats**         | `teepee stats`                              | last exercise: wpm bars, median, best, trend    |
 |                   | `teepee stats sprint\|master\|weak\|lit`    | that exercise in depth                          |

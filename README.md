@@ -57,7 +57,7 @@ is then practised, repeated until about 25 keystrokes of it have been typed
 but at most 10 times (`PRACTICE_CHARS`, `MAX_REPS` in `src/modes/practice.rs`),
 and a fresh drill starts, with no menu in between.
 A drill typed to its end, in any mode, shows its wpm, accuracy and missed words above the next one, and under them the
-mean wpm of the last 100 (`RECENT` in `src/runner.rs`) and the three best of every completed drill like it, itself
+mean wpm of the last 100 (`μ100`; `RECENT` in `src/runner.rs`) and the three best of every completed drill like it, itself
 included; a ★ after its wpm when it is one of those three, then the wpm of the three drills before it, newest first.
 Like it means the same mode, settings and `--no-backspace` (`Mode::category`): list and words for sprint, those and
 `--top` for weak, the book for lit (any line of it), the word and reps for practice. A master drill only counts when
@@ -68,7 +68,7 @@ it, mended or not (stats' `slip`); it is judged on its last 20 tries (`LAST_TRIE
 in those tries is never taken. `--top` is a percent of the whole list. Weak drills are not sprints and never count
 as tries, so the words change only as you sprint: sprint measures, weak treats. Its own mean and bests are of weak drills with the same settings, though the
 words move under them; under those is the list's sprints to measure it against: the mean wpm of the last 100
-(`SPRINTS`) and the best of all, whatever their length, read at launch.
+(`SPRINTS`) and the three best of all (`sprint μ100 99 · best 122, 117, 114`), whatever their length, read at launch.
 A pause longer than `--afk` seconds (default 3) between two keys voids the
 drill: it is saved with outcome `afk`, excluded from stats, and the mode
 restarts. Waiting before the first key costs nothing.

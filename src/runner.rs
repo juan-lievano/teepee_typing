@@ -155,7 +155,7 @@ impl Kernel {
                         }
                         let mean = recent.iter().sum::<f64>() / recent.len() as f64;
                         let best: Vec<String> = all.iter().take(3).map(|w| format!("{w:.0}")).collect();
-                        b.push_str(&format!("\nmean of last {} {mean:.0} · best {}", recent.len(), best.join(", ")));
+                        b.push_str(&format!("\nμ{} {mean:.0} · best {}", recent.len(), best.join(", ")));
                         // The three before this one, newest first.
                         if recent.len() > 1 {
                             let last: Vec<String> = recent[1..recent.len().min(4)].iter().map(|w| format!("{w:.0}")).collect();
