@@ -272,6 +272,14 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The mode of the newest drill that is not a practice rep, which belongs to the drill that spawned it.
+    pub fn last_mode(&self) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT mode FROM drills WHERE mode <> 'practice' ORDER BY id DESC LIMIT 1", [], |r| r.get(0))
+            .optional()?)
+    }
+
     /// Every word reached in the completed sprints on `list` (its stored name), newest first, and
     /// whether a wrong key landed in it, mended or not: stats' `slip`.
     pub fn sprint_tries(&self, list: &str) -> Result<Vec<(String, bool)>> {

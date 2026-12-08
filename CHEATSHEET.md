@@ -3,7 +3,7 @@ Repo `~/Documents/Developing/teepee_typing`, data in `data/`. (last; x) = the mo
 
 |                   | Command                                     | Does                                            |
 |-------------------|---------------------------------------------|-------------------------------------------------|
-| **Type**          | `teepee`                                    | same as `teepee master`                         |
+| **Type**          | `teepee`                                    | the mode played last, its settings (first: master) |
 |                   | `teepee master`                             | first wrong key fails; the word ×~25 keys       |
 |                   | &nbsp;&nbsp;`--list 200\|1k\|5k\|10k`       | word list (last; 10k)                           |
 |                   | &nbsp;&nbsp;`--list literary-5k`            | from classic books: `-200\|1k\|5k\|10k\|25k`     |

@@ -42,7 +42,8 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// Random words; the first wrong key fails the drill and the missed word
-    /// is practised (~25 keystrokes of it) before a fresh drill (default).
+    /// is practised (~25 keystrokes of it) before a fresh drill. With no command,
+    /// teepee plays the mode played last (master at first).
     /// A setting left unsaid is the last master drill's.
     Master {
         /// Word list: english 200, 1k, 5k, 10k, or literary-200 … literary-25k [default: the last one, 10k at first]
@@ -133,17 +134,26 @@ enum Cmd {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
-    let cmd = cli.cmd.unwrap_or(Cmd::Master { list: None, words: None, keep_case: None });
     let afk = std::time::Duration::from_secs_f64(cli.afk.max(0.5));
-    match &cmd {
-        Cmd::Reset { yes } => return reset(*yes), // before Store::open, which would recreate the file
-        Cmd::Stats { args } => return python_tool("teepee-stats", args),
-        Cmd::Journal => return python_tool("teepee-journal", &[]),
-        Cmd::Book { args } => return python_tool("teepee-book", args),
+    match &cli.cmd {
+        Some(Cmd::Reset { yes }) => return reset(*yes), // before Store::open, which would recreate the file
+        Some(Cmd::Stats { args }) => return python_tool("teepee-stats", args),
+        Some(Cmd::Journal) => return python_tool("teepee-journal", &[]),
+        Some(Cmd::Book { args }) => return python_tool("teepee-book", args),
         _ => {}
     }
 
     let store = Store::open(&paths::db_path())?;
+    // Bare `teepee`: the mode played last, at its settings; master before there is one.
+    let cmd = match cli.cmd {
+        Some(cmd) => cmd,
+        None => match store.last_mode()?.as_deref() {
+            Some("sprint") => Cmd::Sprint { list: None, words: None },
+            Some("weak") => Cmd::Weak { list: None, words: None, top: None, show: false },
+            Some("literature") => Cmd::Lit { book: None },
+            _ => Cmd::Master { list: None, words: None, keep_case: None },
+        },
+    };
     if let Err(e) = store.monthly_snapshot(&paths::snapshots_dir()) {
         eprintln!("monthly snapshot failed: {e:#}");
     }

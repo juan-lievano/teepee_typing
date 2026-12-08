@@ -12,7 +12,8 @@ things work and can lag, the cheat sheet is what gets read before typing.
 ## Use
 
 ```sh
-teepee                       # master mode with the settings of the last master drill
+teepee                       # the mode played last, with its last settings (at first: master)
+teepee master                # master mode with the settings of the last master drill
                              # (at first: 50 random words from english 10k)
 teepee master --words 30     # shorter drills
 teepee master --list 1k      # english 200 / 1k / 5k / 10k
