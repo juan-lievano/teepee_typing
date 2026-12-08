@@ -21,6 +21,10 @@ teepee master --keep-case    # keep "February", "I"; --keep-case=false lowercase
 teepee sprint                # random words at normal difficulty: wrong keys are let through, nothing
                              # is practised; for personal bests (at first: 50 words from english 200)
 teepee sprint --list 1k --words 25
+teepee weak                  # sprint's rules on the words you miss most in sprints on one list (at first:
+                             # the top 10% of the list last sprinted, 50 words a drill)
+teepee weak --list 1k --top 20 --words 25
+teepee weak --show           # print those words, with misses of tries, and type nothing
 teepee lit                   # the book last typed (with none yet, pick from the list);
                              # or teepee lit quijote / qui / 3
                              # (a book, one line at a time, shown alone;
@@ -55,6 +59,12 @@ and a fresh drill starts, with no menu in between.
 A finished sprint shows its wpm, accuracy and missed words above the next one, and under them the median
 and three best wpm of every completed sprint with the same settings (list, words, `--no-backspace`), itself included;
 a ★ after its wpm when it is one of those three, then the wpm of the three sprints before it, newest first. The database is read for this once, at the first sprint finished.
+`teepee weak` reads every completed sprint on the list at launch. A word is missed when a wrong key landed in
+it, mended or not (stats' `slip`); it is judged on its last 20 tries (`LAST_TRIES` in `src/modes/weak.rs`), with
+10 tries at the list's own miss rate added (`PRIOR_TRIES`) so one miss in one try does not lead; a word not missed
+in those tries is never taken. `--top` is a percent of the whole list. Weak drills are not sprints and never count
+as tries, so the words change only as you sprint: sprint measures, weak treats. No bests are shown, since the
+words move under them.
 A pause longer than `--afk` seconds (default 3) between two keys voids the
 drill: it is saved with outcome `afk`, excluded from stats, and the mode
 restarts. Waiting before the first key costs nothing.
@@ -73,7 +83,7 @@ for half a second.
 ## Modes and strictness
 
 A **mode** decides what you type: master (random words), sprint (random words,
-nothing is practised), practice (one word
+nothing is practised), weak (sprint on the words a list's sprints show missed most), practice (one word
 repeated), literature (a book's lines in order, one per drill, each shown alone; the book moves on whatever the line looked like: nothing is
 practised or repeated. Until 2026-11-30 wrong words were practised and a line
 under 95% accuracy was repeated; those drills have `min_accuracy` in their config). **Strictness** decides how mistakes are judged, Monkeytype's
@@ -114,7 +124,7 @@ are NULL for drills under 10 character keystrokes (`MIN_CHARS` in
 not a speed. Short drills keep their keystrokes and outcome.
 
 `config` holds only what defines a drill: `list`, `words`, `keep_case` for
-master; `list`, `words` for sprint; `word`, `reps` for practice; `book`, `start` for
+master; `list`, `words` for sprint; `list`, `words`, `top`, `by` (`miss`) for weak; `word`, `reps` for practice; `book`, `start` for
 literature. Keys are added, never renamed; a reader uses `json_extract`, which
 gives NULL for a key an older drill does not have. Drills 2177–2322 were
 literature under an earlier rule (expert strictness, several sentences per

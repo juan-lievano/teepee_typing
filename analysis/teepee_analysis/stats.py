@@ -1176,7 +1176,7 @@ def full_view(a, con, drills):
     print("\n" + soft(grid([], [p for p in parts if p])) + "\n")
 
 
-MODES = {"sprint": "sprint", "master": "master", "lit": "literature", "literature": "literature"}
+MODES = {"sprint": "sprint", "master": "master", "weak": "weak", "lit": "literature", "literature": "literature"}
 
 
 def report(a):
@@ -1262,7 +1262,7 @@ def graph(a, drills):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("exercise", nargs="?", choices=sorted(MODES), help="this mode's exercise in depth (default: the one box)")
-    ap.add_argument("--list", help="word list for sprint/master (default: the one last played)")
+    ap.add_argument("--list", help="word list for sprint/master/weak (default: the one last played)")
     ap.add_argument("--book", help="book for lit (default: the one last played)")
     ap.add_argument("--full", action="store_true", help="the whole record: exercises compared, and what holds across them")
     ap.add_argument("--days", type=int, default=None, help="look back N days (default: all)")

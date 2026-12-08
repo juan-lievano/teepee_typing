@@ -258,6 +258,30 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Every word reached in the completed sprints on `list` (its stored name), newest first, and
+    /// whether a wrong key landed in it, mended or not: stats' `slip`.
+    pub fn sprint_tries(&self, list: &str) -> Result<Vec<(String, bool)>> {
+        let mut q = self.conn.prepare(
+            "SELECT t.text, EXISTS (SELECT 1 FROM keystrokes k WHERE k.drill_id = t.drill_id AND k.target_idx = t.idx
+                                    AND k.kind = 'char' AND k.correct = 0)
+             FROM drills d JOIN targets t ON t.drill_id = d.id
+             WHERE d.mode = 'sprint' AND d.outcome = 'completed' AND json_extract(d.config, '$.list') = ?1
+             ORDER BY d.id DESC, t.idx DESC",
+        )?;
+        let rows = q.query_map(params![list], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Stored names of the lists with a completed sprint, most sprinted first.
+    pub fn sprinted_lists(&self) -> Result<Vec<String>> {
+        let mut q = self.conn.prepare(
+            "SELECT json_extract(config, '$.list') l FROM drills WHERE mode = 'sprint' AND outcome = 'completed'
+             AND l IS NOT NULL GROUP BY l ORDER BY count(*) DESC",
+        )?;
+        let rows = q.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn end_drill(&self, drill: i64, outcome: &Outcome, ended_at_ns: i64) -> Result<()> {
         let failed_word = match outcome {
             Outcome::Failed { word, .. } => Some(word.as_str()),
