@@ -64,7 +64,8 @@ it, mended or not (stats' `slip`); it is judged on its last 20 tries (`LAST_TRIE
 10 tries at the list's own miss rate added (`PRIOR_TRIES`) so one miss in one try does not lead; a word not missed
 in those tries is never taken. `--top` is a percent of the whole list. Weak drills are not sprints and never count
 as tries, so the words change only as you sprint: sprint measures, weak treats. No bests are shown, since the
-words move under them.
+words move under them; under each result is the list's sprints to measure it against: the mean wpm of the last 100
+(`SPRINTS`) and the best of all, whatever their length, read at launch.
 A pause longer than `--afk` seconds (default 3) between two keys voids the
 drill: it is saved with outcome `afk`, excluded from stats, and the mode
 restarts. Waiting before the first key costs nothing.

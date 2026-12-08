@@ -261,7 +261,8 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             store.register_source(list.name, "wordlist", Some("en"), None, Some(words::origin(list.name)))?;
-            run(store, tags, afk, no_backspace, vec![Box::new(Weak::new(list, Arc::new(pool), top, words))])
+            let against = store.sprint_wpms(list.name)?;
+            run(store, tags, afk, no_backspace, vec![Box::new(Weak::new(list, Arc::new(pool), top, words).against(&against))])
         }
         Cmd::Lit { book } => {
             let last = store.last_config("literature")?.and_then(|c| Some(c.get("book")?.as_str()?.to_string()));

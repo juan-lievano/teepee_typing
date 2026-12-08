@@ -143,6 +143,17 @@ SELECT s.drill_id, c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm FROM s JOIN 
 WHERE s.chars_typed >= MIN_CHARS AND s.span_ns > 0 ORDER BY wpm DESC;
 "#;
 
+/// Only the keystrokes of the completed sprints on list ?1.
+const SPRINT_WPMS: &str = r#"
+WITH ids AS (
+  SELECT d.id FROM drills d
+  WHERE d.mode = 'sprint' AND d.outcome = 'completed' AND json_extract(d.config, '$.list') = ?1
+),
+SCORING
+SELECT c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm FROM s JOIN c USING (drill_id)
+WHERE s.chars_typed >= MIN_CHARS AND s.span_ns > 0 ORDER BY s.drill_id DESC;
+"#;
+
 /// A drill with fewer character keystrokes than this gets no WPM or
 /// accuracy (its keystrokes and outcome still count). teepee-stats applies
 /// the same number.
@@ -269,6 +280,13 @@ impl Store {
              ORDER BY d.id DESC, t.idx DESC",
         )?;
         let rows = q.query_map(params![list], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The wpm of every completed sprint on `list` (its stored name), whatever its length, newest first.
+    pub fn sprint_wpms(&self, list: &str) -> Result<Vec<f64>> {
+        let mut q = self.conn.prepare(&scored(SPRINT_WPMS, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
+        let rows = q.query_map(params![list], |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

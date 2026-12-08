@@ -117,6 +117,10 @@ pub trait Mode {
     fn ranked(&self) -> bool {
         false
     }
+    /// A line shown under a completed drill's result, after the ranking if any.
+    fn footnote(&self) -> Option<String> {
+        None
+    }
     /// Drills to push to the front of the queue once this one ends.
     fn after(&self, outcome: &Outcome) -> Vec<Followup>;
 }

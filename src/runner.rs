@@ -161,6 +161,9 @@ impl Kernel {
                             }
                         }
                     }
+                    if let Some(note) = mode.footnote() {
+                        b.push_str(&format!("\n{note}"));
+                    }
                     banner = Some(b);
                 }
                 Outcome::Aborted => {}

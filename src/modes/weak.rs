@@ -18,6 +18,16 @@ pub const LAST_TRIES: usize = 20;
 /// in one try does not outrank six in twenty.
 pub const PRIOR_TRIES: f64 = 10.0;
 
+/// Sprints in the mean a weak drill is shown against.
+pub const SPRINTS: usize = 100;
+
+fn sprint_line(wpms: &[f64]) -> Option<String> {
+    let recent = &wpms[..wpms.len().min(SPRINTS)];
+    let best = wpms.iter().copied().reduce(f64::max)?;
+    let mean = recent.iter().sum::<f64>() / recent.len() as f64;
+    Some(format!("sprints: mean of last {} {mean:.0}, best {best:.0}", recent.len()))
+}
+
 pub struct Missed {
     /// Place in the list (0 = most frequent).
     pub rank: usize,
@@ -71,12 +81,21 @@ pub struct Weak {
     pool: Arc<Vec<Missed>>,
     top: usize,
     words: usize,
+    /// What to measure a weak drill against, shown under its result.
+    sprints: Option<Arc<str>>,
 }
 
 impl Weak {
     /// `pool` is `most_missed(list, …, top)` and has at least one word.
     pub fn new(list: Arc<WordList>, pool: Arc<Vec<Missed>>, top: usize, words: usize) -> Weak {
-        Weak { list, pool, top, words }
+        Weak { list, pool, top, words, sprints: None }
+    }
+
+    /// `wpms` is the wpm of the list's completed sprints, newest first: their
+    /// mean over the last `SPRINTS` and their best go under each result.
+    pub fn against(mut self, wpms: &[f64]) -> Weak {
+        self.sprints = sprint_line(wpms).map(Arc::from);
+        self
     }
 }
 
@@ -120,11 +139,15 @@ impl Mode for Weak {
         Strictness::Lenient
     }
 
+    fn footnote(&self) -> Option<String> {
+        self.sprints.as_deref().map(String::from)
+    }
+
     fn after(&self, outcome: &Outcome) -> Vec<Followup> {
         match outcome {
             Outcome::Aborted => vec![],
             _ => vec![Followup {
-                mode: Box::new(Weak::new(self.list.clone(), self.pool.clone(), self.top, self.words)),
+                mode: Box::new(Weak { sprints: self.sprints.clone(), ..Weak::new(self.list.clone(), self.pool.clone(), self.top, self.words) }),
                 child: false,
             }],
         }
@@ -169,6 +192,15 @@ mod tests {
         t.extend(tries(&[("a", 5, 5)]));
         let m = most_missed(&l, &t, 100);
         assert_eq!(m.iter().map(|m| m.word.as_str()).collect::<Vec<_>>(), ["b"]);
+    }
+
+    #[test]
+    fn the_sprint_line_is_the_newest_hundred_and_the_best_of_all() {
+        let mut wpms = vec![90.0; 100];
+        wpms.push(130.0); // the oldest: outside the mean, still the best
+        assert_eq!(sprint_line(&wpms).unwrap(), "sprints: mean of last 100 90, best 130");
+        assert_eq!(sprint_line(&[80.0, 100.0]).unwrap(), "sprints: mean of last 2 90, best 100");
+        assert_eq!(sprint_line(&[]), None);
     }
 
     #[test]

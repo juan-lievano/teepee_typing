@@ -13,7 +13,7 @@ Repo `~/Documents/Developing/teepee_typing`, data in `data/`. (last; x) = the mo
 |                   | &nbsp;&nbsp;`--list 200\|1k\|5k\|10k`       | word list (last; 200)                           |
 |                   | &nbsp;&nbsp;`--list literary-5k`            | from classic books: `-200\|1k\|5k\|10k\|25k`     |
 |                   | &nbsp;&nbsp;`--words 25`                    | drill length (last; 50)                         |
-|                   | `teepee weak`                               | sprint's rules on the words missed most in sprints |
+|                   | `teepee weak`                               | sprint's rules on the words missed most in sprints; shows the sprints' last-100 mean and best |
 |                   | &nbsp;&nbsp;`--list 200\|1k\|…`             | a list you have sprinted (last; the last sprint's) |
 |                   | &nbsp;&nbsp;`--top 20`                      | percent of the list, worst first (last; 10)     |
 |                   | &nbsp;&nbsp;`--words 25`                    | drill length (last; 50)                         |
