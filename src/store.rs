@@ -132,11 +132,14 @@ fn scored(sql: &str, keys: &str) -> String {
     sql.replace("SCORING", &SCORING.replace("KEYS", keys)).replace("MIN_CHARS", &MIN_CHARS.to_string())
 }
 
-/// Only the keystrokes of the completed drills with drill ?1's mode and config.
+/// Only the keystrokes of the completed drills with drill ?1's mode and `no_backspace`
+/// whose config has every key of the object ?2 at its value there.
 const CATEGORY_WPMS: &str = r#"
 WITH ids AS (
   SELECT d.id FROM drills d JOIN drills me ON me.id = ?1
-  WHERE d.mode = me.mode AND d.config = me.config AND d.outcome = 'completed'
+  WHERE d.mode = me.mode AND d.outcome = 'completed'
+    AND json_extract(d.config, '$.no_backspace') IS json_extract(me.config, '$.no_backspace')
+    AND NOT EXISTS (SELECT 1 FROM json_each(?2) c WHERE json_extract(d.config, '$.' || c.key) IS NOT c.value)
 ),
 SCORING
 SELECT s.drill_id, c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm FROM s JOIN c USING (drill_id)
@@ -260,12 +263,12 @@ impl Store {
         Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
     }
 
-    /// The id and wpm of every completed drill with `drill`'s mode and config (itself included), fastest
-    /// first: `drill_summary`'s reckoning (SCORING) on those drills' keystrokes alone, which is
-    /// what keeps it quick.
-    pub fn category_wpms(&self, drill: i64) -> Result<Vec<(i64, f64)>> {
+    /// The id and wpm of every completed drill of `drill`'s mode in its `category` (`Mode::category`;
+    /// itself included), fastest first: `drill_summary`'s reckoning (SCORING) on those drills'
+    /// keystrokes alone, which is what keeps it quick.
+    pub fn category_wpms(&self, drill: i64, category: &Value) -> Result<Vec<(i64, f64)>> {
         let mut q = self.conn.prepare_cached(&scored(CATEGORY_WPMS, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
-        let rows = q.query_map(params![drill], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let rows = q.query_map(params![drill, category.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 

@@ -112,10 +112,12 @@ pub trait Mode {
     /// Everything the drill will ask for, in order. Called once per drill.
     fn targets(&mut self) -> Vec<Target>;
     fn strictness(&self) -> Strictness;
-    /// Show, under a completed drill's result, the median and the three best
-    /// wpm of every completed drill with this mode and config.
-    fn ranked(&self) -> bool {
-        false
+    /// The settings a drill of this mode must share with this one to be
+    /// measured against it (the mean and the bests under a completed drill's
+    /// result), as an object of config keys: the whole config unless a part
+    /// of it only says where the drill was.
+    fn category(&self) -> Value {
+        self.config()
     }
     /// A line shown under a completed drill's result, after the ranking if any.
     fn footnote(&self) -> Option<String> {

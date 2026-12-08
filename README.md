@@ -56,15 +56,18 @@ is then practised, repeated until about 25 keystrokes of it have been typed
 (an accented letter counts as three: dead key, vowel, and a slow chord)
 but at most 10 times (`PRACTICE_CHARS`, `MAX_REPS` in `src/modes/practice.rs`),
 and a fresh drill starts, with no menu in between.
-A finished sprint shows its wpm, accuracy and missed words above the next one, and under them the median
-and three best wpm of every completed sprint with the same settings (list, words, `--no-backspace`), itself included;
-a ★ after its wpm when it is one of those three, then the wpm of the three sprints before it, newest first. The database is read for this once, at the first sprint finished.
+A drill typed to its end, in any mode, shows its wpm, accuracy and missed words above the next one, and under them the
+mean wpm of the last 100 (`RECENT` in `src/runner.rs`) and the three best of every completed drill like it, itself
+included; a ★ after its wpm when it is one of those three, then the wpm of the three drills before it, newest first.
+Like it means the same mode, settings and `--no-backspace` (`Mode::category`): list and words for sprint, those and
+`--top` for weak, the book for lit (any line of it), the word and reps for practice. A master drill only counts when
+it was finished, and one that fails shows the missed word alone. The database is read for this once per kind of drill, at the first one finished.
 `teepee weak` reads every completed sprint on the list at launch. A word is missed when a wrong key landed in
 it, mended or not (stats' `slip`); it is judged on its last 20 tries (`LAST_TRIES` in `src/modes/weak.rs`), with
 10 tries at the list's own miss rate added (`PRIOR_TRIES`) so one miss in one try does not lead; a word not missed
 in those tries is never taken. `--top` is a percent of the whole list. Weak drills are not sprints and never count
-as tries, so the words change only as you sprint: sprint measures, weak treats. No bests are shown, since the
-words move under them; under each result is the list's sprints to measure it against: the mean wpm of the last 100
+as tries, so the words change only as you sprint: sprint measures, weak treats. Its own mean and bests are of weak drills with the same settings, though the
+words move under them; under those is the list's sprints to measure it against: the mean wpm of the last 100
 (`SPRINTS`) and the best of all, whatever their length, read at launch.
 A pause longer than `--afk` seconds (default 3) between two keys voids the
 drill: it is saved with outcome `afk`, excluded from stats, and the mode

@@ -42,11 +42,14 @@ mod theme {
     pub const ERROR: Color = Color::Rgb(0xee, 0x96, 0x75);
 }
 
+/// Drills in the mean shown under a completed drill's result, itself included.
+pub const RECENT: usize = 100;
+
 pub struct Kernel {
     pub store: Store,
-    /// Per (mode, config) played this session: the wpm of its completed
-    /// drills, fastest first, and of its newest four, newest first. Filled
-    /// from the store at the first one.
+    /// Per (mode, category) played this session: the wpm of its completed
+    /// drills, fastest first, and of its newest `RECENT`, newest first.
+    /// Filled from the store at the first one.
     pub ranked: HashMap<(&'static str, String), (Vec<f64>, Vec<f64>)>,
     pub rx: Receiver<Stamped>,
     pub terminal: DefaultTerminal,
@@ -124,41 +127,39 @@ impl Kernel {
                     if !wrong.is_empty() {
                         b.push_str(&format!("   missed: {}", wrong.join(", ")));
                     }
-                    if mode.ranked() {
-                        // Read once per session; from then on each drill adds its own wpm.
-                        let (all, recent) = &*match self.ranked.entry((mode.name(), mode.config().to_string())) {
-                            Entry::Vacant(e) => {
-                                let rows = self.store.category_wpms(id)?;
-                                let mut by_id = rows.clone();
-                                by_id.sort_by_key(|r| std::cmp::Reverse(r.0));
-                                e.insert((
-                                    rows.iter().map(|r| r.1).collect(),
-                                    by_id.iter().take(4).map(|r| r.1).collect(),
-                                ))
-                            }
-                            Entry::Occupied(e) => {
-                                let both = e.into_mut();
-                                let at = both.0.partition_point(|w| w > wpm);
-                                both.0.insert(at, *wpm);
-                                both.1.insert(0, *wpm);
-                                both.1.truncate(4);
-                                both
-                            }
-                        };
-                        if !all.is_empty() {
-                            let n = all.len();
-                            // A star on a drill among the three fastest, once there are more than three.
-                            if n > 3 && all.iter().filter(|w| **w > wpm + 0.01).count() < 3 {
-                                b = b.replacen(" wpm", " wpm ★", 1);
-                            }
-                            let median = (all[(n - 1) / 2] + all[n / 2]) / 2.0;
-                            let best: Vec<String> = all.iter().take(3).map(|w| format!("{w:.0}")).collect();
-                            b.push_str(&format!("\nmedian {median:.0}\nbest {}", best.join(", ")));
-                            // The three before this one, newest first.
-                            if recent.len() > 1 {
-                                let last: Vec<String> = recent[1..].iter().map(|w| format!("{w:.0}")).collect();
-                                b.push_str(&format!("\nlast {}", last.join(", ")));
-                            }
+                    // Read once per session; from then on each drill adds its own wpm.
+                    let category = mode.category();
+                    let (all, recent) = &*match self.ranked.entry((mode.name(), category.to_string())) {
+                        Entry::Vacant(e) => {
+                            let rows = self.store.category_wpms(id, &category)?;
+                            let mut by_id = rows.clone();
+                            by_id.sort_by_key(|r| std::cmp::Reverse(r.0));
+                            e.insert((
+                                rows.iter().map(|r| r.1).collect(),
+                                by_id.iter().take(RECENT).map(|r| r.1).collect(),
+                            ))
+                        }
+                        Entry::Occupied(e) => {
+                            let both = e.into_mut();
+                            let at = both.0.partition_point(|w| w > wpm);
+                            both.0.insert(at, *wpm);
+                            both.1.insert(0, *wpm);
+                            both.1.truncate(RECENT);
+                            both
+                        }
+                    };
+                    if !all.is_empty() {
+                        // A star on a drill among the three fastest, once there are more than three.
+                        if all.len() > 3 && all.iter().filter(|w| **w > wpm + 0.01).count() < 3 {
+                            b = b.replacen(" wpm", " wpm ★", 1);
+                        }
+                        let mean = recent.iter().sum::<f64>() / recent.len() as f64;
+                        let best: Vec<String> = all.iter().take(3).map(|w| format!("{w:.0}")).collect();
+                        b.push_str(&format!("\nmean of last {} {mean:.0} · best {}", recent.len(), best.join(", ")));
+                        // The three before this one, newest first.
+                        if recent.len() > 1 {
+                            let last: Vec<String> = recent[1..recent.len().min(4)].iter().map(|w| format!("{w:.0}")).collect();
+                            b.push_str(&format!("\nlast {}", last.join(", ")));
                         }
                     }
                     if let Some(note) = mode.footnote() {

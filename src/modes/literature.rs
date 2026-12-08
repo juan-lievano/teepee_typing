@@ -44,6 +44,11 @@ impl Mode for Literature {
         json!({ "book": self.book, "start": self.start })
     }
 
+    /// Every line of the book is measured against the others.
+    fn category(&self) -> Value {
+        json!({ "book": self.book })
+    }
+
     fn targets(&mut self) -> Vec<Target> {
         // A line of the book file with tabs in it is a label (may be empty)
         // and then the rows it is shown as; one without is all text.
