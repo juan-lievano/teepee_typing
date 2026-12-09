@@ -158,8 +158,9 @@ teepee stats lit --book quijote             # the space), slow words (clean atte
                              # than a word that long usually takes), messy words (wrong key or backspace;
                              # for master, drill-ending fails) and, but for master, each one's messy % in time
                              # (its attempts in order, cut into up to 8 runs; the older half against the newer),
-                             # the slowest words with mistakes counted (a word's wpm: characters scored, none when
-                             # left wrong, over the time it took, mending included; older half against newer), the slowest and fastest bigrams and
+                             # the slowest words with mistakes counted (a word's wpm as `teepee weak` reckons it: the mean
+                             # of its attempts, each its characters scored, none when left wrong, over the time it
+                             # took, mending included; older half against newer), the slowest and fastest bigrams and
                              # the gap into each letter, both only between keys off the home row: a
                              # home-row mod is reported when its tap is decided, not when it is pressed
 teepee stats --full          # the whole record, sprints only: a row per exercise (drills, minutes, wpm, the three

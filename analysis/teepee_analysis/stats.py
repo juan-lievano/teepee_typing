@@ -613,14 +613,17 @@ def messy_in_time(words: pl.DataFrame, top=TOP):
 
 
 def word_wpm(words: pl.DataFrame, top=TOP):
-    """Words by their own wpm, slowest first: the characters each attempt scored (the word and its space; none when it was
-    left wrong) over the time it took, mending included, pooled over its attempts; then the same of the older and the
-    newer half of them."""
+    """Words by their own wpm, slowest first: the mean, over a word's attempts, of the characters each scored (the word
+    and its space; none when it was left wrong) over the time it took, mending included; then the same of the older
+    and the newer half of them. The mean of the attempts, as `teepee weak` picks its words (`slowest` in
+    src/modes/weak.rs), and not their characters over their time, where an attempt weighs as long as it took and a
+    word left at once with nothing scored hardly shows."""
     w = (words.filter(pl.col("done") & pl.col("timed")).sort(["drill_id", "target_idx", "nth"])
          .with_columns(pl.when(pl.col("wrong")).then(0).otherwise(pl.col("letters") + pl.col("has_sep").cast(pl.Int64)).alias("c")))
     g = w.group_by("word").agg(pl.col("c"), pl.col("ms")).filter(pl.col("c").list.len() >= MIN_MESSY)
     def wpm(c, ms):
-        return 12000 * sum(c) / sum(ms) if sum(ms) else None    # 5 characters a word, 60000 ms a minute
+        each = [12000 * x / t for x, t in zip(c, ms) if t > 0]    # 5 characters a word, 60000 ms a minute
+        return sum(each) / len(each) if each else None
     rows = []
     for word, c, ms in g.iter_rows():
         h = len(c) // 2
@@ -769,8 +772,8 @@ def long_view(a, con, drills, mode, source):
          "against the fullest bar in the box, the lowest bar for none · first half, second: messy % of the older and the newer half of its attempts"),
         None if mode == "master" else
         ("slowest words, mistakes counted", lambda n: word_wpm(words, n),
-         f"{MIN_MESSY}+ attempts · a word's wpm: the characters it scored (none when left wrong) over the time it took, "
-         "mending included · first half, second: of the older and the newer half of its attempts"),
+         f"{MIN_MESSY}+ attempts · a word's wpm: the mean of its attempts, each the characters it scored (none when left wrong) "
+         "over the time it took, mending included · first half, second: of the older and the newer half of its attempts"),
         bigram_box(gaps_in),
         letters_box(gaps_in),
         misses_box(con, ids),
