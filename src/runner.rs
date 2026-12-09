@@ -48,9 +48,9 @@ pub const RECENT: usize = 100;
 pub struct Kernel {
     pub store: Store,
     /// Per (mode, category) played this session: the wpm of its completed
-    /// drills, fastest first, and of its newest `RECENT`, newest first.
-    /// Filled from the store at the first one.
-    pub ranked: HashMap<(&'static str, String), (Vec<f64>, Vec<f64>)>,
+    /// drills, fastest first, and the wpm and accuracy of its newest `RECENT`,
+    /// newest first. Filled from the store at the first one.
+    pub ranked: HashMap<(&'static str, String), (Vec<f64>, Vec<(f64, f64)>)>,
     pub rx: Receiver<Stamped>,
     pub terminal: DefaultTerminal,
     /// A gap this long between two keys voids the drill (outcome `afk`).
@@ -127,23 +127,23 @@ impl Kernel {
                     if !wrong.is_empty() {
                         b.push_str(&format!("   missed: {}", wrong.join(", ")));
                     }
-                    // Read once per session; from then on each drill adds its own wpm.
+                    // Read once per session; from then on each drill adds its own.
                     let category = mode.category();
                     let (all, recent) = &*match self.ranked.entry((mode.name(), category.to_string())) {
                         Entry::Vacant(e) => {
-                            let rows = self.store.category_wpms(id, &category)?;
+                            let rows = self.store.category_scores(id, &category)?;
                             let mut by_id = rows.clone();
                             by_id.sort_by_key(|r| std::cmp::Reverse(r.0));
                             e.insert((
                                 rows.iter().map(|r| r.1).collect(),
-                                by_id.iter().take(RECENT).map(|r| r.1).collect(),
+                                by_id.iter().take(RECENT).map(|r| (r.1, r.2)).collect(),
                             ))
                         }
                         Entry::Occupied(e) => {
                             let both = e.into_mut();
                             let at = both.0.partition_point(|w| w > wpm);
                             both.0.insert(at, *wpm);
-                            both.1.insert(0, *wpm);
+                            both.1.insert(0, (*wpm, acc));
                             both.1.truncate(RECENT);
                             both
                         }
@@ -153,12 +153,14 @@ impl Kernel {
                         if all.len() > 3 && all.iter().filter(|w| **w > wpm + 0.01).count() < 3 {
                             b = b.replacen(" wpm", " wpm ★", 1);
                         }
-                        let mean = recent.iter().sum::<f64>() / recent.len() as f64;
+                        let n = recent.len() as f64;
+                        let mean = recent.iter().map(|s| s.0).sum::<f64>() / n;
+                        let mean_acc = recent.iter().map(|s| s.1).sum::<f64>() / n;
                         let best: Vec<String> = all.iter().take(3).map(|w| format!("{w:.0}")).collect();
-                        b.push_str(&format!("\nμ{} {mean:.0} · best {}", recent.len(), best.join(", ")));
+                        b.push_str(&format!("\nμ{} {mean:.0} · {mean_acc:.0}% · best {}", recent.len(), best.join(", ")));
                         // The three before this one, newest first.
                         if recent.len() > 1 {
-                            let last: Vec<String> = recent[1..recent.len().min(4)].iter().map(|w| format!("{w:.0}")).collect();
+                            let last: Vec<String> = recent[1..recent.len().min(4)].iter().map(|(w, a)| format!("{w:.0} ({a:.0}%)")).collect();
                             b.push_str(&format!("\nlast {}", last.join(", ")));
                         }
                     }

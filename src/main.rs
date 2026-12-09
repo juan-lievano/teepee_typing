@@ -16,7 +16,7 @@ use crate::mode::Mode;
 use crate::modes::literature::Literature;
 use crate::modes::master::Master;
 use crate::modes::sprint::Sprint;
-use crate::modes::weak::{self, Weak};
+use crate::modes::weak::{self, By, Weak};
 use crate::runner::Kernel;
 use crate::store::Store;
 
@@ -70,7 +70,8 @@ enum Cmd {
         words: Option<usize>,
     },
     /// Sprint's rules on the words of a list you miss most in sprints on it (a wrong key landed in
-    /// the word, mended or not; each word's last 20 tries). The words are picked at launch from
+    /// the word, mended or not), or with --by wpm the slowest there (characters scored over time
+    /// taken, mistakes and mending included); each word's last 20 tries. The words are picked at launch from
     /// sprints alone: weak drills never count. A setting left unsaid is the last weak drill's.
     Weak {
         /// Word list, one you have sprinted [default: the last one, at first the last sprint's]
@@ -82,7 +83,10 @@ enum Cmd {
         /// Percent of the list to take, worst first [default: the last one, 10 at first]
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
         top: Option<u8>,
-        /// Print the words, with misses of tries, and type nothing.
+        /// What makes a word weak: missed most, or the lowest wpm of its own [default: the last one, miss at first]
+        #[arg(long, value_enum)]
+        by: Option<By>,
+        /// Print the words, with misses of tries or wpm, and type nothing.
         #[arg(long)]
         show: bool,
     },
@@ -149,7 +153,7 @@ fn main() -> Result<()> {
         Some(cmd) => cmd,
         None => match store.last_mode()?.as_deref() {
             Some("sprint") => Cmd::Sprint { list: None, words: None },
-            Some("weak") => Cmd::Weak { list: None, words: None, top: None, show: false },
+            Some("weak") => Cmd::Weak { list: None, words: None, top: None, by: None, show: false },
             Some("literature") => Cmd::Lit { book: None },
             _ => Cmd::Master { list: None, words: None, keep_case: None },
         },
@@ -239,7 +243,7 @@ fn main() -> Result<()> {
             store.register_source(list.name, "wordlist", Some("en"), None, Some(words::origin(list.name)))?;
             run(store, tags, afk, no_backspace, vec![Box::new(Sprint::new(list, words))])
         }
-        Cmd::Weak { list, words, top, show } => {
+        Cmd::Weak { list, words, top, by, show } => {
             let last = store.last_config("weak")?;
             let sprint = store.last_config("sprint")?;
             let first = sprint.as_ref().and_then(|c| c.get("list")?.as_str()).and_then(words::short_name).unwrap_or("200");
@@ -249,30 +253,48 @@ fn main() -> Result<()> {
                 .or_else(|| last.as_ref()?.get("top")?.as_u64().filter(|n| (1..=100).contains(n)).map(|n| n as usize))
                 .unwrap_or(10);
             let list = words::list(&short, false).expect("a list name from clap or the record");
-            let pool = weak::most_missed(&list, &store.sprint_tries(list.name)?, top);
+            let by = by.unwrap_or_else(|| match last.as_ref().and_then(|c| c.get("by")?.as_str()) {
+                Some("wpm") => By::Wpm,
+                _ => By::Miss,
+            });
+            // Each word with what it was picked on, for --show.
+            let picked: Vec<(usize, String, String)> = match by {
+                By::Miss => weak::most_missed(&list, &store.sprint_tries(list.name)?, top)
+                    .into_iter()
+                    .map(|m| (m.rank, m.word, format!("{:>2} of {:>2}", m.misses, m.tries)))
+                    .collect(),
+                By::Wpm => weak::slowest(&list, &store.sprint_word_times(list.name)?, top)
+                    .into_iter()
+                    .map(|s| (s.rank, s.word, format!("{:>3.0} wpm in {:>2}", s.wpm, s.tries)))
+                    .collect(),
+            };
+            let pool: Vec<(usize, String)> = picked.iter().map(|(rank, word, _)| (*rank, word.clone())).collect();
             if pool.is_empty() {
                 let sprinted: Vec<&str> = store.sprinted_lists()?.iter().filter_map(|l| words::short_name(l)).collect();
                 bail!(
-                    "no word of {short} missed in a completed sprint yet: `teepee sprint --list {short}` first{}",
+                    "no word of {short} {} in a completed sprint yet: `teepee sprint --list {short}` first{}",
+                    if by == By::Miss { "missed" } else { "timed" },
                     if sprinted.is_empty() { String::new() } else { format!(" · sprinted so far: {}", sprinted.join(", ")) }
                 );
             }
             if show {
                 println!(
-                    "{}: the {} words most missed in sprints (top {top}% of the list) · misses of the last {} tries",
+                    "{}: the {} words {} in sprints (top {top}% of the list) · {} the last {} tries",
                     list.name,
                     pool.len(),
+                    if by == By::Miss { "most missed" } else { "slowest" },
+                    if by == By::Miss { "misses of" } else { "characters scored over time taken in" },
                     weak::LAST_TRIES
                 );
-                let width = pool.iter().map(|m| m.word.chars().count()).max().unwrap_or(0);
-                for m in &pool {
-                    println!("  {:<width$}  {:>2} of {:>2}", m.word, m.misses, m.tries);
+                let width = picked.iter().map(|p| p.1.chars().count()).max().unwrap_or(0);
+                for (_, word, how) in &picked {
+                    println!("  {word:<width$}  {how}");
                 }
                 return Ok(());
             }
             store.register_source(list.name, "wordlist", Some("en"), None, Some(words::origin(list.name)))?;
-            let against = store.sprint_wpms(list.name)?;
-            run(store, tags, afk, no_backspace, vec![Box::new(Weak::new(list, Arc::new(pool), top, words).against(&against))])
+            let against = store.sprint_scores(list.name)?;
+            run(store, tags, afk, no_backspace, vec![Box::new(Weak::new(list, Arc::new(pool), by, top, words).against(&against))])
         }
         Cmd::Lit { book } => {
             let last = store.last_config("literature")?.and_then(|c| Some(c.get("book")?.as_str()?.to_string()));

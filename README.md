@@ -25,7 +25,8 @@ teepee sprint --list 1k --words 25
 teepee weak                  # sprint's rules on the words you miss most in sprints on one list (at first:
                              # the top 10% of the list last sprinted, 50 words a drill)
 teepee weak --list 1k --top 20 --words 25
-teepee weak --show           # print those words, with misses of tries, and type nothing
+teepee weak --by wpm         # the slowest words in those sprints instead: each word's own wpm, mistakes counted
+teepee weak --show           # print those words, with misses of tries (or wpm), and type nothing
 teepee lit                   # the book last typed (with none yet, pick from the list);
                              # or teepee lit quijote / qui / 3
                              # (a book, one line at a time, shown alone;
@@ -58,18 +59,22 @@ is then practised, repeated until about 25 keystrokes of it have been typed
 but at most 10 times (`PRACTICE_CHARS`, `MAX_REPS` in `src/modes/practice.rs`),
 and a fresh drill starts, with no menu in between.
 A drill typed to its end, in any mode, shows its wpm, accuracy and missed words above the next one, and under them the
-mean wpm of the last 100 (`μ100`; `RECENT` in `src/runner.rs`) and the three best of every completed drill like it, itself
-included; a ★ after its wpm when it is one of those three, then the wpm of the three drills before it, newest first.
+mean wpm and mean accuracy of the last 100 (`μ100`; `RECENT` in `src/runner.rs`) and the three best wpm of every completed drill like it, itself
+included; a ★ after its wpm when it is one of those three, then the wpm and accuracy of the three drills before it, newest first.
 Like it means the same mode, settings and `--no-backspace` (`Mode::category`): list and words for sprint, those and
 `--top` for weak, the book for lit (any line of it), the word and reps for practice. A master drill only counts when
 it was finished, and one that fails shows the missed word alone. The database is read for this once per kind of drill, at the first one finished.
 `teepee weak` reads every completed sprint on the list at launch. A word is missed when a wrong key landed in
 it, mended or not (stats' `slip`); it is judged on its last 20 tries (`LAST_TRIES` in `src/modes/weak.rs`), with
 10 tries at the list's own miss rate added (`PRIOR_TRIES`) so one miss in one try does not lead; a word not missed
-in those tries is never taken. `--top` is a percent of the whole list. Weak drills are not sprints and never count
+in those tries is never taken. With `--by wpm` (it stays until `--by miss`) the words are the slowest instead: a
+word's wpm is the characters it scored (its letters and space; none when it was left wrong) over the time it took,
+from the last key of the word before it to its own last key, summed over the same 20 tries (one longer than 3 times their median, `SLOW_CAP`, counts as that long, so a lapse does not make a word slow), with 10 of its own length at the list's
+pace added; wrong keys, deletions and going back to mend it all sit inside that time, a drill's first word has
+no time and is left out, and a word no slower than the list is never taken. `--top` is a percent of the whole list. Weak drills are not sprints and never count
 as tries, so the words change only as you sprint: sprint measures, weak treats. Its own mean and bests are of weak drills with the same settings, though the
-words move under them; under those is the list's sprints to measure it against: the mean wpm of the last 100
-(`SPRINTS`) and the three best of all (`sprint μ100 99 · best 122, 117, 114`), whatever their length, read at launch.
+words move under them; under those is the list's sprints to measure it against: the mean wpm and accuracy of the last 100
+(`SPRINTS`) and the three best of all (`sprint μ100 99 · 96% · best 122, 117, 114`), whatever their length, read at launch.
 A pause longer than `--afk` seconds (default 3) between two keys voids the
 drill: it is saved with outcome `afk`, excluded from stats, and the mode
 restarts. Waiting before the first key costs nothing.
@@ -129,7 +134,7 @@ are NULL for drills under 10 character keystrokes (`MIN_CHARS` in
 not a speed. Short drills keep their keystrokes and outcome.
 
 `config` holds only what defines a drill: `list`, `words`, `keep_case` for
-master; `list`, `words` for sprint; `list`, `words`, `top`, `by` (`miss`) for weak; `word`, `reps` for practice; `book`, `start` for
+master; `list`, `words` for sprint; `list`, `words`, `top`, `by` (`miss`, `wpm`) for weak; `word`, `reps` for practice; `book`, `start` for
 literature. Keys are added, never renamed; a reader uses `json_extract`, which
 gives NULL for a key an older drill does not have. Drills 2177–2322 were
 literature under an earlier rule (expert strictness, several sentences per
@@ -141,11 +146,14 @@ Timestamps are taken on a dedicated input thread the moment a key is read.
 ```sh
 teepee stats                 # one box: the exercise you last played (a mode on a list or a book),
                              # wpm per drill (40 groups once past 40), oldest left, all time
-teepee stats sprint          # one exercise, every box on its drills alone: the wpm bars, then by day,
+teepee stats sprint          # one exercise, every box on its drills alone: the wpm bars, accuracy bar for bar under them, then by day,
 teepee stats master --list english_10k      # the three gaps (into a word, letter to letter, into
 teepee stats lit --book quijote             # the space), slow words (clean attempts, ms slower
                              # than a word that long usually takes), messy words (wrong key or backspace;
-                             # for master, drill-ending fails), the slowest and fastest bigrams and
+                             # for master, drill-ending fails) and, but for master, each one's messy % in time
+                             # (its attempts in order, cut into up to 8 runs; the older half against the newer),
+                             # the slowest words with mistakes counted (a word's wpm: characters scored, none when
+                             # left wrong, over the time it took, mending included; older half against newer), the slowest and fastest bigrams and
                              # the gap into each letter, both only between keys off the home row: a
                              # home-row mod is reported when its tap is decided, not when it is pressed
 teepee stats --full          # the whole record, sprints only: a row per exercise (drills, minutes, wpm, the three

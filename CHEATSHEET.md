@@ -17,7 +17,8 @@ Repo `~/Documents/Developing/teepee_typing`, data in `data/`. (last; x) = the mo
 |                   | &nbsp;&nbsp;`--list 200\|1k\|…`             | a list you have sprinted (last; the last sprint's) |
 |                   | &nbsp;&nbsp;`--top 20`                      | percent of the list, worst first (last; 10)     |
 |                   | &nbsp;&nbsp;`--words 25`                    | drill length (last; 50)                         |
-|                   | &nbsp;&nbsp;`--show`                        | print the words, misses of tries; type nothing  |
+|                   | &nbsp;&nbsp;`--by wpm`                      | the slowest words, mistakes counted, not the most missed (last; miss) |
+|                   | &nbsp;&nbsp;`--show`                        | print the words, misses of tries or wpm; type nothing |
 |                   | `teepee lit`                                | last book; a line never repeats                 |
 |                   | `teepee lit pride`                          | name, prefix or number                          |
 |                   | `--tag voyager`                             | any mode: sticky tag; repeatable; `none` clears |

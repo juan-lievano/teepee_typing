@@ -4,8 +4,8 @@
                                        oldest left (a bar per drill while they fit the terminal's width,
                                        then as many groups as fit), and
                                        under it the mean of the last 100 drills at each of those bars
-    teepee stats sprint                one exercise, every box on its drills only: the wpm bars, by day,
-    teepee stats master --list english_10k    the three gaps, slow words, messy words, slowest and
+    teepee stats sprint                one exercise, every box on its drills only: the wpm bars and accuracy under them, by day,
+    teepee stats master --list english_10k    the three gaps, slow words, messy words (and each one's messy % in time), slowest and
     teepee stats lit --book quijote           fastest bigrams, the gap into each letter (off the home row)
     teepee stats --full                the whole record, sprints only: every exercise in one table, then what holds across
                                        them (slow and messy words, bigrams), every word as a dot (times
@@ -89,6 +89,7 @@ SELECT d.id, d.mode, d.outcome, d.started_at_ms, d.failed_word, d.tags,
        coalesce(w.words, 0) AS words, coalesce(k.chars_typed, 0) AS chars_typed, coalesce(k.chars_correct, 0) AS chars_correct,
        coalesce(c.chars_scored, 0) AS chars_scored, coalesce(c.words_wrong, 0) AS words_wrong,
        CASE WHEN k.chars_typed >= $min_chars THEN c.chars_scored / 5.0 / nullif(k.span_ns, 0) * 60e9 END AS wpm,
+       CASE WHEN k.chars_typed >= $min_chars THEN 100.0 * k.chars_correct / k.chars_typed END AS acc,
        k.span_ns / 1e9 AS secs
 FROM tp.drills d LEFT JOIN k ON k.drill_id = d.id LEFT JOIN c ON c.drill_id = d.id LEFT JOIN w ON w.drill_id = d.id
 WHERE d.started_at_ms >= epoch_ms(now() - INTERVAL ($days) DAY) $tagfilter
@@ -234,7 +235,7 @@ a AS (
          tkind = 'word' OR word < length(text) - length(replace(text, ' ', '')) AS has_sep
   FROM w
 )
-SELECT drill_id, $bare AS word, length(wtext) AS letters, has_sep, messy, slip, wrong,
+SELECT drill_id, target_idx, word AS nth, $bare AS word, length(wtext) AS letters, has_sep, messy, slip, wrong,
        wrong OR standing = length(wtext) + has_sep::INT AS done,
        prev_t IS NOT NULL AS timed, (last_t - prev_t) / 1e6 AS ms
 FROM a WHERE length(wtext) > 0
@@ -481,8 +482,9 @@ def rolling(vals, k):
     return out
 
 
-def wpm_box(a, d, name, mode):
-    """(title, the two diagrams) of an exercise's wpm in the order typed; None with fewer than two timed drills."""
+def wpm_box(a, d, name, mode, acc=False):
+    """(title, the two diagrams) of an exercise's wpm in the order typed; None with fewer than two timed drills.
+    With `acc`, a third under them: accuracy, bar for bar with the first."""
     wpm = d["wpm"].drop_nulls()
     if wpm.len() < 2:
         return None
@@ -504,6 +506,9 @@ def wpm_box(a, d, name, mode):
     per_bar = f"a bar per {what[:-1]}" if n <= bars else f"each bar the mean of ~{n / bars:.{1 if n < 2 * bars else 0}f}"
     body = (histogram(means, across, room) + f"\n\nmean of the last {WINDOW} {what} up to each point\n\n"
             + histogram(at_end, across, room, MOVING_ROWS, 1))
+    if acc:
+        body += (f"\n\naccuracy %, the same {what} bar for bar: character keys accepted of those typed\n\n"
+                 + histogram(binned(d["acc"].to_list(), bars), across, room, MOVING_ROWS, 1))
     return title(per_bar), body
 
 def quick(a, con, drills):
@@ -580,6 +585,52 @@ def messy_words(words: pl.DataFrame, top=TOP):
         return "(nothing yet)"
     return table([("word", "<", ""), ("", "<", ""), ("messy %", ">", ".0f"), ("n", ">", "d")],
                  [(r["word"], hbar(r["messy"] / 100), r["messy"], r["n"]) for r in g.iter_rows(named=True)])
+
+
+RUNS = 8         # the most runs a word's attempts are cut into in the messy-words-in-time box
+MIN_RUN = 5      # attempts a run needs
+
+
+def messy_in_time(words: pl.DataFrame, top=TOP):
+    """The messy words ranking again, each word's attempts in the order typed and cut into equal runs: messy % of each run
+    as a bar, of the first and of the last half as numbers."""
+    done = words.filter(pl.col("done")).sort(["drill_id", "target_idx", "nth"])
+    g = (done.group_by("word").agg(pl.col("slip"))
+         .with_columns(pl.col("slip").list.len().alias("n"), (pl.col("slip").list.mean() * 100).alias("messy"))
+         .filter((pl.col("n") >= MIN_MESSY) & (pl.col("messy") > 0))
+         .sort(["messy", "n"], descending=True).head(top))
+    if g.is_empty():
+        return "(nothing yet)"
+    rows = []
+    for r in g.iter_rows(named=True):
+        slips, n = r["slip"], r["n"]
+        runs = binned([100.0 * x for x in slips], max(2, min(RUNS, n // MIN_RUN)))
+        rows.append((r["word"], runs, 100 * sum(slips[: n // 2]) / (n // 2), 100 * sum(slips[n // 2:]) / (n - n // 2), n))
+    most = max(max(runs) for _, runs, *_ in rows) or 1
+    return table([("word", "<", ""), ("in time", "<", ""), ("first half", ">", ".0f"), ("second", ">", ".0f"), ("n", ">", "d")],
+                 [(w, "".join(RAMP[max(2, round(8 * v / most)) if v else 1] * 2 for v in runs).ljust(2 * RUNS), a, b, n)
+                  for w, runs, a, b, n in rows])
+
+
+def word_wpm(words: pl.DataFrame, top=TOP):
+    """Words by their own wpm, slowest first: the characters each attempt scored (the word and its space; none when it was
+    left wrong) over the time it took, mending included, pooled over its attempts; then the same of the older and the
+    newer half of them."""
+    w = (words.filter(pl.col("done") & pl.col("timed")).sort(["drill_id", "target_idx", "nth"])
+         .with_columns(pl.when(pl.col("wrong")).then(0).otherwise(pl.col("letters") + pl.col("has_sep").cast(pl.Int64)).alias("c")))
+    g = w.group_by("word").agg(pl.col("c"), pl.col("ms")).filter(pl.col("c").list.len() >= MIN_MESSY)
+    def wpm(c, ms):
+        return 12000 * sum(c) / sum(ms) if sum(ms) else None    # 5 characters a word, 60000 ms a minute
+    rows = []
+    for word, c, ms in g.iter_rows():
+        h = len(c) // 2
+        rows.append((word, wpm(c, ms), wpm(c[:h], ms[:h]), wpm(c[h:], ms[h:]), len(c)))
+    rows = sorted((r for r in rows if r[1] is not None), key=lambda r: r[1])[:top]
+    if not rows:
+        return "(nothing yet)"
+    most = max(r[1] for r in rows) or 1
+    return table([("word", "<", ""), ("", "<", ""), ("wpm", ">", ".0f"), ("first half", ">", ".0f"), ("second", ">", ".0f"), ("n", ">", "d")],
+                 [(r[0], hbar(r[1] / most), *r[1:]) for r in rows])
 
 
 def failed_words(words: pl.DataFrame):
@@ -696,7 +747,7 @@ def gaps_box(gaps, delay):
 def long_view(a, con, drills, mode, source):
     name = f"{mode} · {source}"
     d = exercise_drills(drills, mode, source)
-    lead = wpm_box(a, d, name, mode)
+    lead = wpm_box(a, d, name, mode, acc=True)
     if lead is None:
         print(f"\n{name}: not enough drills yet\n")
         return
@@ -712,6 +763,14 @@ def long_view(a, con, drills, mode, source):
         ("slow words", slow_words(words), f"typed clean {MIN_WORD}+ times · ms slower than a word that long usually takes"),
         ("failed words", failed_words(words), "ended a drill twice or more · of = times reached") if mode == "master" else
         ("messy words", messy_words(words), f"{MIN_MESSY}+ attempts · messy = a wrong key landed in the word"),
+        None if mode == "master" else
+        ("messy words in time", messy_in_time(words),
+         f"a word's attempts, oldest left, in up to {RUNS} equal runs ({MIN_RUN}+ attempts each): a bar the messy % of a run, "
+         "against the fullest bar in the box, the lowest bar for none · first half, second: messy % of the older and the newer half of its attempts"),
+        None if mode == "master" else
+        ("slowest words, mistakes counted", lambda n: word_wpm(words, n),
+         f"{MIN_MESSY}+ attempts · a word's wpm: the characters it scored (none when left wrong) over the time it took, "
+         "mending included · first half, second: of the older and the newer half of its attempts"),
         bigram_box(gaps_in),
         letters_box(gaps_in),
         misses_box(con, ids),

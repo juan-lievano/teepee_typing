@@ -1,4 +1,4 @@
-//! Sprint's rules on the words of one list missed most in sprints on it: for
+//! Sprint's rules on the words of one list missed most in sprints on it, or the slowest there: for
 //! treating what sprint measures. The words are picked once, at launch, from
 //! completed sprints alone; a weak drill never counts as a try, since a word
 //! that comes up three times a drill among a few others says little about
@@ -18,19 +18,103 @@ pub const LAST_TRIES: usize = 20;
 /// in one try does not outrank six in twenty.
 pub const PRIOR_TRIES: f64 = 10.0;
 
+/// A try that took longer than this many times the word's median try counts as that long:
+/// mending a word takes two or three times a clean try, a lapse of attention more.
+pub const SLOW_CAP: f64 = 3.0;
+
 /// Sprints in the mean a weak drill is shown against.
 pub const SPRINTS: usize = 100;
 
-fn sprint_line(wpms: &[f64]) -> Option<String> {
-    if wpms.is_empty() {
+fn sprint_line(scores: &[(f64, f64)]) -> Option<String> {
+    if scores.is_empty() {
         return None;
     }
-    let recent = &wpms[..wpms.len().min(SPRINTS)];
-    let mean = recent.iter().sum::<f64>() / recent.len() as f64;
-    let mut best = wpms.to_vec();
+    let recent = &scores[..scores.len().min(SPRINTS)];
+    let n = recent.len() as f64;
+    let (mean, acc) = (recent.iter().map(|s| s.0).sum::<f64>() / n, recent.iter().map(|s| s.1).sum::<f64>() / n);
+    let mut best: Vec<f64> = scores.iter().map(|s| s.0).collect();
     best.sort_by(|a, b| b.total_cmp(a));
     let best: Vec<String> = best.iter().take(3).map(|w| format!("{w:.0}")).collect();
-    Some(format!("sprint μ{} {mean:.0} · best {}", recent.len(), best.join(", ")))
+    Some(format!("sprint μ{} {mean:.0} · {acc:.0}% · best {}", recent.len(), best.join(", ")))
+}
+
+/// What makes a word weak.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
+pub enum By {
+    /// A wrong key landed in it, mended or not.
+    Miss,
+    /// Its own wpm: the characters it scored over the time it took, mistakes and mending included.
+    Wpm,
+}
+
+impl By {
+    /// As stored in the config.
+    pub fn name(self) -> &'static str {
+        match self {
+            By::Miss => "miss",
+            By::Wpm => "wpm",
+        }
+    }
+}
+
+pub struct Slow {
+    /// Place in the list (0 = most frequent).
+    pub rank: usize,
+    pub word: String,
+    /// Its last `LAST_TRIES` tries in sprints, and its wpm over them: characters scored over time taken.
+    pub tries: usize,
+    pub wpm: f64,
+    rate: f64,
+}
+
+/// The `top` percent of `list` (at least one word) with the lowest wpm of their own, slowest first.
+/// `times` is `Store::sprint_word_times`: every word of the list's completed sprints, newest
+/// first, the characters it scored and the ms it took. A word's wpm is those two summed over its
+/// last `LAST_TRIES` tries, none longer than `SLOW_CAP` times the median of them, with `PRIOR_TRIES` tries of its own length at the list's pace added so that one slow
+/// try does not lead. A word no slower than the list is left out however short the result.
+pub fn slowest(list: &WordList, times: &[(String, f64, f64)], top: usize) -> Vec<Slow> {
+    const WPM: f64 = 12000.0; // characters a ms to words a minute: 5 characters a word, 60000 ms a minute
+    let mut rank_of: HashMap<&str, usize> = HashMap::new();
+    for (i, w) in list.words.iter().enumerate() {
+        rank_of.entry(w).or_insert(i);
+    }
+    let mut seen: HashMap<usize, Vec<(f64, f64)>> = HashMap::new();
+    let (mut all, mut all_chars, mut all_ms) = (0usize, 0.0, 0.0);
+    for (word, chars, ms) in times {
+        let Some(&rank) = rank_of.get(word.as_str()) else { continue };
+        all += 1;
+        all_chars += chars;
+        all_ms += ms;
+        let e = seen.entry(rank).or_default();
+        if e.len() < LAST_TRIES {
+            e.push((*chars, *ms));
+        }
+    }
+    if all == 0 || all_ms <= 0.0 {
+        return Vec::new();
+    }
+    let usual = all_chars / all_ms;
+    let mut out: Vec<Slow> = seen
+        .into_iter()
+        .map(|(rank, each)| {
+            let mut by_ms: Vec<f64> = each.iter().map(|t| t.1).collect();
+            by_ms.sort_by(f64::total_cmp);
+            let cap = SLOW_CAP * by_ms[by_ms.len() / 2];
+            (rank, each.len(), each.iter().map(|t| t.0).sum::<f64>(), each.iter().map(|t| t.1.min(cap)).sum::<f64>())
+        })
+        .map(|(rank, tries, chars, ms)| Slow {
+            rank,
+            word: list.words[rank].clone(),
+            tries,
+            wpm: WPM * chars / ms,
+            // The added tries take as long as its own do, so a long word is steadied as much as a short one.
+            rate: (chars + usual * ms * PRIOR_TRIES / tries as f64) / (ms * (1.0 + PRIOR_TRIES / tries as f64)),
+        })
+        .filter(|s| s.rate < usual)
+        .collect();
+    out.sort_by(|a, b| a.rate.total_cmp(&b.rate).then(a.rank.cmp(&b.rank)));
+    out.truncate((list.words.len() * top).div_ceil(100).max(1));
+    out
 }
 
 pub struct Missed {
@@ -83,7 +167,9 @@ pub fn most_missed(list: &WordList, tries: &[(String, bool)], top: usize) -> Vec
 
 pub struct Weak {
     list: Arc<WordList>,
-    pool: Arc<Vec<Missed>>,
+    /// The words drilled, each with its place in the list.
+    pool: Arc<Vec<(usize, String)>>,
+    by: By,
     top: usize,
     words: usize,
     /// What to measure a weak drill against, shown under its result.
@@ -91,15 +177,16 @@ pub struct Weak {
 }
 
 impl Weak {
-    /// `pool` is `most_missed(list, …, top)` and has at least one word.
-    pub fn new(list: Arc<WordList>, pool: Arc<Vec<Missed>>, top: usize, words: usize) -> Weak {
-        Weak { list, pool, top, words, sprints: None }
+    /// `pool` is the rank and word of each of `most_missed(list, …, top)` or `slowest(list, …, top)`,
+    /// whichever `by` says, and has at least one word.
+    pub fn new(list: Arc<WordList>, pool: Arc<Vec<(usize, String)>>, by: By, top: usize, words: usize) -> Weak {
+        Weak { list, pool, by, top, words, sprints: None }
     }
 
-    /// `wpms` is the wpm of the list's completed sprints, newest first: their
-    /// mean over the last `SPRINTS` and their three best go under each result.
-    pub fn against(mut self, wpms: &[f64]) -> Weak {
-        self.sprints = sprint_line(wpms).map(Arc::from);
+    /// `scores` is the wpm and accuracy of the list's completed sprints, newest first: the
+    /// mean of each over the last `SPRINTS` and the three best wpm go under each result.
+    pub fn against(mut self, scores: &[(f64, f64)]) -> Weak {
+        self.sprints = sprint_line(scores).map(Arc::from);
         self
     }
 }
@@ -110,11 +197,12 @@ impl Mode for Weak {
     }
 
     fn title(&self) -> String {
-        format!("weak · {} · {} most missed · {} words", self.list.name, self.pool.len(), self.words)
+        let what = if self.by == By::Miss { "most missed" } else { "slowest" };
+        format!("weak · {} · {} {what} · {} words", self.list.name, self.pool.len(), self.words)
     }
 
     fn config(&self) -> Value {
-        json!({ "list": self.list.name, "words": self.words, "top": self.top, "by": "miss" })
+        json!({ "list": self.list.name, "words": self.words, "top": self.top, "by": self.by.name() })
     }
 
     fn targets(&mut self) -> Vec<Target> {
@@ -128,11 +216,11 @@ impl Mode for Weak {
                     i = rand::random_range(0..n);
                 }
                 last = i;
-                let m = &self.pool[i];
+                let (rank, word) = &self.pool[i];
                 Target {
-                    text: m.word.clone(),
+                    text: word.clone(),
                     kind: TargetKind::Word,
-                    source_ref: Some(format!("{}#{}", self.list.name, m.rank)),
+                    source_ref: Some(format!("{}#{}", self.list.name, rank)),
                     label: None,
                     breaks: vec![],
                 }
@@ -152,7 +240,7 @@ impl Mode for Weak {
         match outcome {
             Outcome::Aborted => vec![],
             _ => vec![Followup {
-                mode: Box::new(Weak { sprints: self.sprints.clone(), ..Weak::new(self.list.clone(), self.pool.clone(), self.top, self.words) }),
+                mode: Box::new(Weak { sprints: self.sprints.clone(), ..Weak::new(self.list.clone(), self.pool.clone(), self.by, self.top, self.words) }),
                 child: false,
             }],
         }
@@ -201,18 +289,47 @@ mod tests {
 
     #[test]
     fn the_sprint_line_is_the_newest_hundred_and_the_best_of_all() {
-        let mut wpms = vec![90.0; 100];
-        wpms.push(130.0); // the oldest: outside the mean, still the best
-        assert_eq!(sprint_line(&wpms).unwrap(), "sprint μ100 90 · best 130, 90, 90");
-        assert_eq!(sprint_line(&[80.0, 100.0]).unwrap(), "sprint μ2 90 · best 100, 80");
+        let mut scores = vec![(90.0, 96.0); 100];
+        scores.push((130.0, 50.0)); // the oldest: outside the means, still the best
+        assert_eq!(sprint_line(&scores).unwrap(), "sprint μ100 90 · 96% · best 130, 90, 90");
+        assert_eq!(sprint_line(&[(80.0, 94.0), (100.0, 98.0)]).unwrap(), "sprint μ2 90 · 96% · best 100, 80");
         assert_eq!(sprint_line(&[]), None);
+    }
+
+    #[test]
+    fn slowest_goes_by_characters_scored_over_time() {
+        let l = list(&["fast", "slow", "wrong", "once", "e", "f", "g", "h", "i", "j"]);
+        let mut t = Vec::new();
+        for _ in 0..20 {
+            t.push(("fast".to_string(), 5.0, 400.0));
+            t.push(("slow".to_string(), 5.0, 800.0)); // typed right, in twice the time
+            t.push(("wrong".to_string(), 0.0, 400.0)); // typed fast, left wrong every other time: 90 wpm, and its last 20 tries only
+            t.push(("wrong".to_string(), 6.0, 400.0));
+        }
+        t.push(("once".to_string(), 5.0, 900.0)); // one slow try: behind twenty of them
+        t.push(("zzz".to_string(), 0.0, 9000.0)); // not of the list
+        let s = slowest(&l, &t, 100);
+        assert_eq!(s.iter().map(|s| s.word.as_str()).collect::<Vec<_>>(), ["slow", "wrong", "once"]); // fast is no slower than the list
+        assert_eq!((s[0].tries, s[0].wpm.round()), (20, 75.0));
+        assert_eq!(slowest(&l, &t, 1).len(), 1);
+    }
+
+    #[test]
+    fn one_long_pause_counts_as_three_tries_at_most() {
+        let l = list(&["a", "b"]);
+        let mut t = vec![("a".to_string(), 5.0, 3000.0)];
+        t.extend((0..19).map(|_| ("a".to_string(), 5.0, 500.0)));
+        t.extend((0..20).map(|_| ("b".to_string(), 5.0, 400.0)));
+        let s = slowest(&l, &t, 100);
+        assert_eq!(s[0].word, "a");
+        assert_eq!(s[0].wpm.round(), (12000.0 * 100.0 / (19.0 * 500.0 + 1500.0_f64)).round());
     }
 
     #[test]
     fn no_word_twice_running() {
         let l = Arc::new(list(&["a", "b"]));
-        let pool = Arc::new(most_missed(&l, &tries(&[("a", 2, 1), ("b", 2, 1)]), 100));
-        let t = Weak::new(l, pool, 100, 200).targets();
+        let pool = Arc::new(vec![(0, "a".to_string()), (1, "b".to_string())]);
+        let t = Weak::new(l, pool, By::Miss, 100, 200).targets();
         assert!(t.windows(2).all(|w| w[0].text != w[1].text));
     }
 }

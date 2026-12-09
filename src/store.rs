@@ -95,7 +95,7 @@ SELECT d.id, d.mode, d.parent_drill, d.started_at_ms, d.outcome,
 FROM drills d LEFT JOIN s ON s.drill_id = d.id LEFT JOIN c ON c.drill_id = d.id;
 "#;
 
-/// The reckoning itself, shared by `drill_summary` and `category_wpms` so
+/// The reckoning itself, shared by `drill_summary` and `category_scores` so
 /// the two cannot drift apart: per drill, `s` (keys typed, time) and `c`
 /// (characters scored, words wrong), over the keystrokes in KEYS.
 const SCORING: &str = r#"k AS (
@@ -134,7 +134,7 @@ fn scored(sql: &str, keys: &str) -> String {
 
 /// Only the keystrokes of the completed drills with drill ?1's mode and `no_backspace`
 /// whose config has every key of the object ?2 at its value there.
-const CATEGORY_WPMS: &str = r#"
+const CATEGORY_SCORES: &str = r#"
 WITH ids AS (
   SELECT d.id FROM drills d JOIN drills me ON me.id = ?1
   WHERE d.mode = me.mode AND d.outcome = 'completed'
@@ -142,19 +142,43 @@ WITH ids AS (
     AND NOT EXISTS (SELECT 1 FROM json_each(?2) c WHERE json_extract(d.config, '$.' || c.key) IS NOT c.value)
 ),
 SCORING
-SELECT s.drill_id, c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm FROM s JOIN c USING (drill_id)
+SELECT s.drill_id, c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm, 100.0 * s.chars_correct / s.chars_typed
+FROM s JOIN c USING (drill_id)
 WHERE s.chars_typed >= MIN_CHARS AND s.span_ns > 0 ORDER BY wpm DESC;
 "#;
 
 /// Only the keystrokes of the completed sprints on list ?1.
-const SPRINT_WPMS: &str = r#"
+const SPRINT_SCORES: &str = r#"
 WITH ids AS (
   SELECT d.id FROM drills d
   WHERE d.mode = 'sprint' AND d.outcome = 'completed' AND json_extract(d.config, '$.list') = ?1
 ),
 SCORING
-SELECT c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm FROM s JOIN c USING (drill_id)
+SELECT c.chars_scored / 5.0 / (s.span_ns / 60e9) AS wpm, 100.0 * s.chars_correct / s.chars_typed
+FROM s JOIN c USING (drill_id)
 WHERE s.chars_typed >= MIN_CHARS AND s.span_ns > 0 ORDER BY s.drill_id DESC;
+"#;
+
+/// One row per word of the completed sprints on list ?1 but each drill's first, newest first:
+/// its text, the characters it scored and the ms from the last key of the word before it
+/// to its own last key (see `Store::sprint_word_times`).
+const SPRINT_WORD_TIMES: &str = r#"
+WITH ids AS (
+  SELECT d.id FROM drills d
+  WHERE d.mode = 'sprint' AND d.outcome = 'completed' AND json_extract(d.config, '$.list') = ?1
+),
+SCORING,
+e AS (SELECT drill_id, target_idx, MAX(t_ns) AS last_t FROM k GROUP BY drill_id, target_idx),
+x AS (SELECT drill_id, target_idx, last_t, LAG(last_t) OVER (PARTITION BY drill_id ORDER BY target_idx) AS prev_t FROM e),
+g AS (
+  SELECT drill_id, target_idx,
+         SUM(CASE WHEN standing_wrong = 0 THEN standing_right ELSE 0 END) AS scored
+  FROM w GROUP BY drill_id, target_idx
+)
+SELECT t.text, g.scored, (x.last_t - x.prev_t) / 1e6
+FROM x JOIN g USING (drill_id, target_idx) JOIN targets t ON t.drill_id = x.drill_id AND t.idx = x.target_idx
+WHERE x.last_t > x.prev_t
+ORDER BY x.drill_id DESC, x.target_idx DESC;
 "#;
 
 /// A drill with fewer character keystrokes than this gets no WPM or
@@ -263,12 +287,12 @@ impl Store {
         Ok(json.and_then(|j| serde_json::from_str(&j).ok()))
     }
 
-    /// The id and wpm of every completed drill of `drill`'s mode in its `category` (`Mode::category`;
+    /// The id, wpm and accuracy (percent of character keys accepted) of every completed drill of `drill`'s mode in its `category` (`Mode::category`;
     /// itself included), fastest first: `drill_summary`'s reckoning (SCORING) on those drills'
     /// keystrokes alone, which is what keeps it quick.
-    pub fn category_wpms(&self, drill: i64, category: &Value) -> Result<Vec<(i64, f64)>> {
-        let mut q = self.conn.prepare_cached(&scored(CATEGORY_WPMS, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
-        let rows = q.query_map(params![drill, category.to_string()], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    pub fn category_scores(&self, drill: i64, category: &Value) -> Result<Vec<(i64, f64, f64)>> {
+        let mut q = self.conn.prepare_cached(&scored(CATEGORY_SCORES, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
+        let rows = q.query_map(params![drill, category.to_string()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -294,10 +318,22 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The wpm of every completed sprint on `list` (its stored name), whatever its length, newest first.
-    pub fn sprint_wpms(&self, list: &str) -> Result<Vec<f64>> {
-        let mut q = self.conn.prepare(&scored(SPRINT_WPMS, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
-        let rows = q.query_map(params![list], |r| r.get(0))?;
+    /// Every word of the completed sprints on `list` (its stored name) but each drill's first,
+    /// newest first: the characters it scored (wpm's reckoning: its standing keys, its space
+    /// among them, and none when it was left wrong) and the ms it took, from the last key of
+    /// the word before it to its own last key. Wrong keys, deletions and a trip back to mend
+    /// it are all inside that time; both ends are a space, so what the keyboard's tap-hold
+    /// adds to a key's report cancels, as far as it is the same at each space.
+    pub fn sprint_word_times(&self, list: &str) -> Result<Vec<(String, f64, f64)>> {
+        let mut q = self.conn.prepare(&scored(SPRINT_WORD_TIMES, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
+        let rows = q.query_map(params![list], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The wpm and accuracy of every completed sprint on `list` (its stored name), whatever its length, newest first.
+    pub fn sprint_scores(&self, list: &str) -> Result<Vec<(f64, f64)>> {
+        let mut q = self.conn.prepare(&scored(SPRINT_SCORES, "ids JOIN keystrokes k ON k.drill_id = ids.id"))?;
+        let rows = q.query_map(params![list], |r| Ok((r.get(0)?, r.get(1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
