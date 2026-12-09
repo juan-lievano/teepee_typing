@@ -1,4 +1,4 @@
-//! Sprint's rules on the words of one list that cost the most time in sprints on it, or the most missed there: for
+//! Sprint's rules on the words of one list typed slowest in sprints on it, or the most missed there: for
 //! treating what sprint measures. The words are picked once, at launch, from
 //! completed sprints alone; a weak drill never counts as a try, since a word
 //! that comes up three times a drill among a few others says little about
@@ -19,10 +19,6 @@ pub const LAST_TRIES: usize = 40;
 /// in one try does not outrank six in twenty.
 pub const PRIOR_TRIES: f64 = 10.0;
 
-/// A try that took longer than this many times the word's median try counts as that long:
-/// mending a word takes two or three times a clean try, a lapse of attention more.
-pub const SLOW_CAP: f64 = 3.0;
-
 /// Sprints in the mean a weak drill is shown against.
 pub const SPRINTS: usize = 100;
 
@@ -42,8 +38,8 @@ fn sprint_line(scores: &[(f64, f64)]) -> Option<String> {
 /// What makes a word weak.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, clap::ValueEnum)]
 pub enum By {
-    /// The time it costs: what a try takes over what its characters take at the list's pace.
-    Lost,
+    /// The wpm it is typed at, a try left wrong or skipped counting as 0.
+    Wpm,
     /// A wrong key landed in it, mended or not.
     Miss,
 }
@@ -52,21 +48,20 @@ impl By {
     /// As stored in the config.
     pub fn name(self) -> &'static str {
         match self {
-            By::Lost => "lost",
+            By::Wpm => "wpm",
             By::Miss => "miss",
         }
     }
 }
 
-pub struct Costly {
+pub struct Slow {
     /// Place in the list (0 = most frequent).
     pub rank: usize,
     pub word: String,
-    /// Its last `LAST_TRIES` tries in sprints.
+    /// Its last `LAST_TRIES` tries in sprints, and how many of them were left wrong or skipped.
     pub tries: usize,
-    /// The ms a try of it takes over what the characters it scored take at the list's pace.
-    pub lost: f64,
-    /// Its own wpm over those tries: characters scored over time taken.
+    pub wrong: usize,
+    /// The mean of the wpm of each of those tries.
     pub wpm: f64,
     steadied: f64,
 }
@@ -74,67 +69,52 @@ pub struct Costly {
 /// Characters a ms to words a minute: 5 characters a word, 60000 ms a minute.
 pub const WPM: f64 = 12000.0;
 
-/// The `top` percent of `list` (at least one word) that cost the most time, costliest first, and
-/// the list's pace in wpm. `times` is `Store::sprint_word_times`: every word of the list's
-/// completed sprints, newest first, the characters it scored and the ms it took. Each word is
-/// read on its last `LAST_TRIES` tries, none longer than `SLOW_CAP` times the median of them.
-/// The list's pace is the characters scored in all of those over the time they took; what a try
-/// loses is its time less the time its characters take at that pace, which is what the sprint
-/// would have been shorter by, the characters the same, had the word been typed like any other.
-/// A word left wrong scored none, so all of its time is lost, and it is charged the time the
-/// whole word takes at that pace on top, as if it had still to be typed: without that, a hard
-/// word skipped with one press of the space bar would lose next to nothing, which is true of
-/// the sprint's wpm and no reason to call the word learnt. A word is ranked on the mean of
-/// that with `PRIOR_TRIES` tries that lost nothing added, so that one slow try does not lead. A
-/// word that loses nothing is left out however short the result.
-pub fn costliest(list: &WordList, times: &[(String, f64, f64)], top: usize) -> (Vec<Costly>, f64) {
+/// The `top` percent of `list` (at least one word) typed slowest, slowest first. `times` is
+/// `Store::sprint_word_times`: every word of the list's completed sprints, newest first, the
+/// characters it scored and the ms it took. A try's wpm is its characters over its time, so 0
+/// for a word left wrong or skipped, however quickly; a word's is the mean of that over its
+/// last `LAST_TRIES` tries. A mean of the tries and not their characters over their time: a
+/// word skipped with one press of the space bar adds next to no time, and must still count as
+/// a whole try that came to nothing. A long pause can take a try no lower than 0, so none is
+/// cut out. A word is ranked with `PRIOR_TRIES` tries at the mean of every try added, so that
+/// one slow try does not lead; a word no slower than that mean is left out however short the
+/// result.
+pub fn slowest(list: &WordList, times: &[(String, f64, f64)], top: usize) -> Vec<Slow> {
     let mut rank_of: HashMap<&str, usize> = HashMap::new();
     for (i, w) in list.words.iter().enumerate() {
         rank_of.entry(w).or_insert(i);
     }
-    let mut seen: HashMap<usize, Vec<(f64, f64)>> = HashMap::new();
+    // Per word: tries, those left wrong, the sum of their wpm.
+    let mut seen: HashMap<usize, (usize, usize, f64)> = HashMap::new();
     for (word, chars, ms) in times {
         let Some(&rank) = rank_of.get(word.as_str()) else { continue };
         let e = seen.entry(rank).or_default();
-        if e.len() < LAST_TRIES {
-            e.push((*chars, *ms));
+        if e.0 < LAST_TRIES && *ms > 0.0 {
+            e.0 += 1;
+            e.1 += (*chars == 0.0) as usize;
+            e.2 += WPM * chars / ms;
         }
     }
-    // (rank, tries, characters, ms, tries left wrong) of each word, its long tries cut down.
-    let sums: Vec<(usize, usize, f64, f64, usize)> = seen
-        .into_iter()
-        .map(|(rank, each)| {
-            let mut by_ms: Vec<f64> = each.iter().map(|t| t.1).collect();
-            by_ms.sort_by(f64::total_cmp);
-            let cap = SLOW_CAP * by_ms[by_ms.len() / 2];
-            let (chars, ms) = each.iter().fold((0.0, 0.0), |a, t| (a.0 + t.0, a.1 + t.1.min(cap)));
-            (rank, each.len(), chars, ms, each.iter().filter(|t| t.0 == 0.0).count())
-        })
-        .collect();
-    let (all_chars, all_ms) = sums.iter().fold((0.0, 0.0), |a, s| (a.0 + s.2, a.1 + s.3));
-    if all_chars <= 0.0 || all_ms <= 0.0 {
-        return (Vec::new(), 0.0);
+    let (all, sum) = seen.values().fold((0usize, 0.0), |a, e| (a.0 + e.0, a.1 + e.2));
+    if all == 0 {
+        return Vec::new();
     }
-    let pace = all_chars / all_ms;
-    let mut out: Vec<Costly> = sums
+    let usual = sum / all as f64;
+    let mut out: Vec<Slow> = seen
         .into_iter()
-        .map(|(rank, tries, chars, ms, wrong)| {
-            let whole = (list.words[rank].chars().count() + 1) as f64; // the word and its space
-            let lost = (ms - chars / pace + wrong as f64 * whole / pace) / tries as f64;
-            Costly {
-                rank,
-                word: list.words[rank].clone(),
-                tries,
-                lost,
-                wpm: WPM * chars / ms,
-                steadied: lost * tries as f64 / (tries as f64 + PRIOR_TRIES),
-            }
+        .map(|(rank, (tries, wrong, sum))| Slow {
+            rank,
+            word: list.words[rank].clone(),
+            tries,
+            wrong,
+            wpm: sum / tries as f64,
+            steadied: (sum + PRIOR_TRIES * usual) / (tries as f64 + PRIOR_TRIES),
         })
-        .filter(|c| c.lost > 0.0)
+        .filter(|s| s.steadied < usual)
         .collect();
-    out.sort_by(|a, b| b.steadied.total_cmp(&a.steadied).then(a.rank.cmp(&b.rank)));
+    out.sort_by(|a, b| a.steadied.total_cmp(&b.steadied).then(a.rank.cmp(&b.rank)));
     out.truncate((list.words.len() * top).div_ceil(100).max(1));
-    (out, WPM * pace)
+    out
 }
 
 pub struct Missed {
@@ -197,7 +177,7 @@ pub struct Weak {
 }
 
 impl Weak {
-    /// `pool` is the rank and word of each of `costliest(list, …, top)` or `most_missed(list, …, top)`,
+    /// `pool` is the rank and word of each of `slowest(list, …, top)` or `most_missed(list, …, top)`,
     /// whichever `by` says, and has at least one word.
     pub fn new(list: Arc<WordList>, pool: Arc<Vec<(usize, String)>>, by: By, top: usize, words: usize) -> Weak {
         Weak { list, pool, by, top, words, sprints: None }
@@ -217,7 +197,7 @@ impl Mode for Weak {
     }
 
     fn title(&self) -> String {
-        let what = if self.by == By::Miss { "most missed" } else { "costliest" };
+        let what = if self.by == By::Miss { "most missed" } else { "slowest" };
         format!("weak · {} · {} {what} · {} words", self.list.name, self.pool.len(), self.words)
     }
 
@@ -317,54 +297,32 @@ mod tests {
     }
 
     #[test]
-    fn costliest_goes_by_time_lost_and_not_by_wpm() {
-        let l = list(&["fast", "up", "interest", "wrong", "once", "f", "g", "h", "i", "j"]);
-        let mut t = Vec::new();
-        for _ in 0..LAST_TRIES {
-            for w in ["fast", "f", "g", "h"] {
-                t.push((w.to_string(), 5.0, 500.0)); // most of what is typed
-            }
-            t.push(("up".to_string(), 3.0, 450.0)); // the slower by wpm, and the less time over
-            t.push(("interest".to_string(), 9.0, 1260.0));
-            t.push(("wrong".to_string(), 0.0, 500.0)); // left wrong: all of its time is lost
-        }
-        t.push(("once".to_string(), 5.0, 900.0)); // one slow try: behind forty of them
-        t.push(("zzz".to_string(), 0.0, 9000.0)); // not of the list
-        let (c, pace) = costliest(&l, &t, 100);
-        assert_eq!(c.iter().map(|c| c.word.as_str()).collect::<Vec<_>>(), ["wrong", "interest", "up", "once"]); // fast loses nothing
-        assert!(c[2].wpm < c[1].wpm && c[2].lost < c[1].lost);
-        assert_eq!(c[0].tries, LAST_TRIES);
-        assert!((c[0].lost - (500.0 + 6.0 * 12000.0 / pace)).abs() < 1e-6); // its time, and the time the word takes
-        assert!((85.0..95.0).contains(&pace)); // 32 characters in 4210 ms a round
-        assert_eq!(costliest(&l, &t, 1).0.len(), 1);
-    }
-
-    #[test]
-    fn a_skipped_word_costs_more_than_one_typed_slowly() {
-        let l = list(&["skip", "slow", "fast"]);
+    fn slowest_is_the_mean_wpm_of_the_tries_and_a_try_left_wrong_is_0() {
+        let l = list(&["fast", "slow", "skip", "once", "e", "f", "g", "h", "i", "j"]);
         let mut t = Vec::new();
         for i in 0..LAST_TRIES {
-            t.push(("fast".to_string(), 5.0, 500.0));
-            t.push(("slow".to_string(), 5.0, 700.0)); // right, 200 ms slow every time
-            // one try in four left with one press of the space bar, the others as fast as any
-            t.push(if i % 4 == 0 { ("skip".to_string(), 0.0, 100.0) } else { ("skip".to_string(), 5.0, 500.0) });
+            t.push(("fast".to_string(), 5.0, 500.0)); // 120 wpm
+            t.push(("slow".to_string(), 5.0, 750.0)); // 80 wpm
+            // as fast as any, but one try in two left with one press of the space bar: 60 wpm
+            t.push(if i % 2 == 0 { ("skip".to_string(), 0.0, 50.0) } else { ("skip".to_string(), 5.0, 500.0) });
         }
-        let (c, _) = costliest(&l, &t, 100);
-        assert_eq!(c[0].word, "slow");
-        assert_eq!(c[1].word, "skip"); // 100 ms and nothing scored: without the charge it would lose nothing
-        assert!(c[1].lost > 100.0);
+        t.push(("once".to_string(), 5.0, 1200.0)); // one try at 50 wpm: behind forty at 80
+        t.push(("zzz".to_string(), 0.0, 9000.0)); // not of the list
+        let s = slowest(&l, &t, 100);
+        assert_eq!(s.iter().map(|s| s.word.as_str()).collect::<Vec<_>>(), ["skip", "slow", "once"]); // fast is no slower than the list
+        assert_eq!((s[0].tries, s[0].wrong, s[0].wpm.round()), (LAST_TRIES, LAST_TRIES / 2, 60.0));
+        assert_eq!(s[1].wpm.round(), 80.0);
+        assert_eq!(slowest(&l, &t, 1).len(), 1);
     }
 
     #[test]
-    fn one_long_pause_counts_as_three_tries_at_most() {
+    fn only_the_newest_tries_of_a_word_are_timed() {
         let l = list(&["a", "b"]);
-        let mut t = vec![("a".to_string(), 5.0, 3000.0)];
-        t.extend((1..LAST_TRIES).map(|_| ("a".to_string(), 5.0, 500.0)));
-        t.extend((0..LAST_TRIES).map(|_| ("b".to_string(), 5.0, 400.0)));
-        let (c, _) = costliest(&l, &t, 100);
-        let n = LAST_TRIES as f64;
-        assert_eq!(c[0].word, "a");
-        assert_eq!(c[0].wpm.round(), (WPM * 5.0 * n / ((n - 1.0) * 500.0 + 1500.0)).round());
+        let mut t: Vec<_> = (0..LAST_TRIES).map(|_| ("a".to_string(), 5.0, 500.0)).collect();
+        t.extend((0..LAST_TRIES).map(|_| ("b".to_string(), 5.0, 600.0)));
+        t.extend((0..LAST_TRIES).map(|_| ("a".to_string(), 0.0, 500.0))); // older: a was left wrong every time
+        let s = slowest(&l, &t, 100);
+        assert_eq!(s.iter().map(|s| s.word.as_str()).collect::<Vec<_>>(), ["b"]);
     }
 
     #[test]

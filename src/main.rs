@@ -69,11 +69,10 @@ enum Cmd {
         #[arg(long, value_parser = positive)]
         words: Option<usize>,
     },
-    /// Sprint's rules on the words of a list that cost you the most time in sprints on it (what a
-    /// try takes over what its characters take at the list's pace, mistakes and mending included),
-    /// or with --by miss those missed most (a wrong key landed in the word, mended or not); each
-    /// word's last 40 tries. The words are picked at launch from
-    /// sprints alone: weak drills never count. A setting left unsaid is the last weak drill's.
+    /// Sprint's rules on the words of a list you type slowest in sprints on it (the mean wpm of a
+    /// word's tries, one left wrong or skipped counting as 0), or with --by miss those missed
+    /// most (a wrong key landed in the word, mended or not); each word's last 40 tries. The words
+    /// are picked at launch from sprints alone: weak drills never count. A setting left unsaid is the last weak drill's.
     Weak {
         /// Word list, one you have sprinted [default: the last one, at first the last sprint's]
         #[arg(long, value_parser = words::LIST_NAMES.to_vec())]
@@ -84,10 +83,10 @@ enum Cmd {
         /// Percent of the list to take, worst first [default: the last one, 10 at first]
         #[arg(long, value_parser = clap::value_parser!(u8).range(1..=100))]
         top: Option<u8>,
-        /// What makes a word weak: the time it costs, or how often it is missed [default: the last one, lost at first]
+        /// What makes a word weak: the wpm it is typed at, or how often it is missed [default: the last one, wpm at first]
         #[arg(long, value_enum)]
         by: Option<By>,
-        /// Print the words, with the ms each costs a try or its misses of tries, and type nothing.
+        /// Print the words, with each one's wpm or its misses of tries, and type nothing.
         #[arg(long)]
         show: bool,
     },
@@ -256,23 +255,18 @@ fn main() -> Result<()> {
             let list = words::list(&short, false).expect("a list name from clap or the record");
             let by = by.unwrap_or_else(|| match last.as_ref().and_then(|c| c.get("by")?.as_str()) {
                 Some("miss") => By::Miss,
-                _ => By::Lost, // also the drills of "wpm", what this was first: nearly the same words
+                _ => By::Wpm,
             });
             // Each word with what it was picked on, for --show.
-            let mut pace = 0.0;
             let picked: Vec<(usize, String, String)> = match by {
                 By::Miss => weak::most_missed(&list, &store.sprint_tries(list.name)?, top)
                     .into_iter()
                     .map(|m| (m.rank, m.word, format!("{:>2} of {:>2}", m.misses, m.tries)))
                     .collect(),
-                By::Lost => {
-                    let (costly, wpm) = weak::costliest(&list, &store.sprint_word_times(list.name)?, top);
-                    pace = wpm;
-                    costly
-                        .into_iter()
-                        .map(|c| (c.rank, c.word, format!("{:>4.0} ms · {:>3.0} wpm · {:>2} tries", c.lost, c.wpm, c.tries)))
-                        .collect()
-                }
+                By::Wpm => weak::slowest(&list, &store.sprint_word_times(list.name)?, top)
+                    .into_iter()
+                    .map(|s| (s.rank, s.word, format!("{:>3.0} wpm · {:>2} of {:>2} left wrong", s.wpm, s.wrong, s.tries)))
+                    .collect(),
             };
             let pool: Vec<(usize, String)> = picked.iter().map(|(rank, word, _)| (*rank, word.clone())).collect();
             if pool.is_empty() {
@@ -285,19 +279,14 @@ fn main() -> Result<()> {
             }
             if show {
                 println!(
-                    "{}: the {} words {} in sprints (top {top}% of the list) · {} the last {} tries",
+                    "{}: the {} words {} in sprints (top {top}% of the list) · {} the last {} tries{}",
                     list.name,
                     pool.len(),
-                    if by == By::Miss { "most missed" } else { "that cost the most time" },
-                    if by == By::Miss { "misses of" } else { "ms a try, and the word's own wpm, over" },
-                    weak::LAST_TRIES
+                    if by == By::Miss { "most missed" } else { "typed slowest" },
+                    if by == By::Miss { "misses of" } else { "the mean wpm of" },
+                    weak::LAST_TRIES,
+                    if by == By::Miss { "" } else { ", one left wrong or skipped counting as 0" }
                 );
-                if by == By::Lost {
-                    println!(
-                        "ms = what a try of the word takes over what its characters take at the list's pace ({pace:.0} wpm, {:.0} ms a character); left wrong or skipped, its time and the whole word's again",
-                        weak::WPM / pace
-                    );
-                }
                 let width = picked.iter().map(|p| p.1.chars().count()).max().unwrap_or(0);
                 for (_, word, how) in &picked {
                     println!("  {word:<width$}  {how}");

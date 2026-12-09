@@ -22,11 +22,11 @@ teepee master --keep-case    # keep "February", "I"; --keep-case=false lowercase
 teepee sprint                # random words at normal difficulty: wrong keys are let through, nothing
                              # is practised; for personal bests (at first: 50 words from english 200)
 teepee sprint --list 1k --words 25
-teepee weak                  # sprint's rules on the words that cost you the most time in sprints on one list (at first:
+teepee weak                  # sprint's rules on the words you type slowest in sprints on one list (at first:
                              # the top 10% of the list last sprinted, 50 words a drill)
 teepee weak --list 1k --top 20 --words 25
-teepee weak --by miss        # the words missed most in those sprints instead (stays until --by lost)
-teepee weak --show           # print those words, with the ms each costs a try (or its misses of tries), and type nothing
+teepee weak --by miss        # the words missed most in those sprints instead (stays until --by wpm)
+teepee weak --show           # print those words, with each one's wpm (or its misses of tries), and type nothing
 teepee lit                   # the book last typed (with none yet, pick from the list);
                              # or teepee lit quijote / qui / 3
                              # (a book, one line at a time, shown alone;
@@ -64,24 +64,19 @@ included; a ★ after its wpm when it is one of those three, then the wpm and ac
 Like it means the same mode, settings and `--no-backspace` (`Mode::category`): list and words for sprint, those and
 `--top` for weak, the book for lit (any line of it), the word and reps for practice. A master drill only counts when
 it was finished, and one that fails shows the missed word alone. The database is read for this once per kind of drill, at the first one finished.
-`teepee weak` reads every completed sprint on the list at launch and takes the words that cost the most time there,
-each read on its last 40 tries (`LAST_TRIES` in `src/modes/weak.rs`). A try's time runs from the last key of the word
-before it to its own last key, so wrong keys, deletions and going back to mend it are all inside; one longer than 3
-times the median of the word's tries counts as that long (`SLOW_CAP`), so a lapse does not make a word costly. The
-list's pace is the characters scored in all those tries over the time they took; what a try loses is its time less
-the time its characters (its letters and space) take at that pace: what the sprint would
-have been shorter by, its characters the same, had the word been typed like any other. A word left wrong or skipped
-scored no characters, so all of its time is lost, and the time the whole word takes at that pace is charged on top, as
-if it had still to be typed: the sprint's wpm barely minds a hard word skipped with one press of the space bar, and
-this must, or skipping would take a word off the list. A word is ranked on the mean
-of that, with 10 tries that lost nothing added (`PRIOR_TRIES`) so one slow try does not lead; a drill's first word
-has no time and is left out, and a word that loses nothing is never taken. It is not the word's own wpm, which says
-how slow a word is and not for how long: a long word a little slow costs more than a short one much slower.
-With `--by miss` (it stays until `--by lost`) the words are those missed most instead: a word is missed when a wrong
+`teepee weak` reads every completed sprint on the list at launch and takes the words typed slowest there. A try's
+wpm is the characters it scored (the word's letters and its space; none when it was left wrong or skipped) over the
+time it took, from the last key of the word before it to its own last key, so wrong keys, deletions and going back to
+mend it are all inside; a word's is the mean of that over its last 40 tries (`LAST_TRIES` in `src/modes/weak.rs`),
+with 10 at the mean of every try added (`PRIOR_TRIES`) so one slow try does not lead. It is the mean of the tries
+and not their characters over their time, so that a word skipped with one press of the space bar is a whole try at
+0; and no pause can take a try under 0, so none is cut out. A drill's first word has no time and is left out, and
+a word no slower than the list is never taken.
+With `--by miss` (it stays until `--by wpm`) the words are those missed most instead: a word is missed when a wrong
 key landed in it, mended or not (stats' `slip`), over the same 40 tries, with 10 at the list's own miss rate added; a
-word not missed in those tries is never taken. On this record lost was the steadier of the two (the list made twice
-from two halves of a word's tries shares 16 of 20 words, miss 13) and caught more of the time lost in the tries
-after it (79% of what the best 20 words would, miss 53%); on 20 tries both were about half chance.
+word not missed in those tries is never taken. On this record wpm was the steadier of the two (the list made twice
+from two halves of a word's tries shares 15 of 20 words, miss 13) and caught more of the time lost in the tries
+after it (80% of what the best 20 words would, miss 53%); on 20 tries both were about half chance.
 `--top` is a percent of the whole list. Weak drills are not sprints and never count
 as tries, so the words change only as you sprint: sprint measures, weak treats. Its own mean and bests are of weak drills with the same settings, though the
 words move under them; under those is the list's sprints to measure it against: the mean wpm and accuracy of the last 100
@@ -104,7 +99,7 @@ for half a second.
 ## Modes and strictness
 
 A **mode** decides what you type: master (random words), sprint (random words,
-nothing is practised), weak (sprint on the words that cost the most time in a list's sprints), practice (one word
+nothing is practised), weak (sprint on the words typed slowest in a list's sprints), practice (one word
 repeated), literature (a book's lines in order, one per drill, each shown alone; the book moves on whatever the line looked like: nothing is
 practised or repeated. Until 2026-11-30 wrong words were practised and a line
 under 95% accuracy was repeated; those drills have `min_accuracy` in their config). **Strictness** decides how mistakes are judged, Monkeytype's
@@ -145,7 +140,7 @@ are NULL for drills under 10 character keystrokes (`MIN_CHARS` in
 not a speed. Short drills keep their keystrokes and outcome.
 
 `config` holds only what defines a drill: `list`, `words`, `keep_case` for
-master; `list`, `words` for sprint; `list`, `words`, `top`, `by` (`lost`, `miss`; `wpm` in the few drills of what lost first was) for weak; `word`, `reps` for practice; `book`, `start` for
+master; `list`, `words` for sprint; `list`, `words`, `top`, `by` (`wpm`, `miss`) for weak; `word`, `reps` for practice; `book`, `start` for
 literature. Keys are added, never renamed; a reader uses `json_extract`, which
 gives NULL for a key an older drill does not have. Drills 2177–2322 were
 literature under an earlier rule (expert strictness, several sentences per
