@@ -294,7 +294,7 @@ fn main() -> Result<()> {
                 );
                 if by == By::Lost {
                     println!(
-                        "ms = what a try of the word takes over what its characters take at the list's pace ({pace:.0} wpm, {:.0} ms a character)",
+                        "ms = what a try of the word takes over what its characters take at the list's pace ({pace:.0} wpm, {:.0} ms a character); left wrong or skipped, its time and the whole word's again",
                         weak::WPM / pace
                     );
                 }

@@ -69,8 +69,11 @@ each read on its last 40 tries (`LAST_TRIES` in `src/modes/weak.rs`). A try's ti
 before it to its own last key, so wrong keys, deletions and going back to mend it are all inside; one longer than 3
 times the median of the word's tries counts as that long (`SLOW_CAP`), so a lapse does not make a word costly. The
 list's pace is the characters scored in all those tries over the time they took; what a try loses is its time less
-the time its characters (its letters and space; none when it was left wrong) take at that pace: what the sprint would
-have been shorter by, its characters the same, had the word been typed like any other. A word is ranked on the mean
+the time its characters (its letters and space) take at that pace: what the sprint would
+have been shorter by, its characters the same, had the word been typed like any other. A word left wrong or skipped
+scored no characters, so all of its time is lost, and the time the whole word takes at that pace is charged on top, as
+if it had still to be typed: the sprint's wpm barely minds a hard word skipped with one press of the space bar, and
+this must, or skipping would take a word off the list. A word is ranked on the mean
 of that, with 10 tries that lost nothing added (`PRIOR_TRIES`) so one slow try does not lead; a drill's first word
 has no time and is left out, and a word that loses nothing is never taken. It is not the word's own wpm, which says
 how slow a word is and not for how long: a long word a little slow costs more than a short one much slower.

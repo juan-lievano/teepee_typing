@@ -79,9 +79,12 @@ pub const WPM: f64 = 12000.0;
 /// completed sprints, newest first, the characters it scored and the ms it took. Each word is
 /// read on its last `LAST_TRIES` tries, none longer than `SLOW_CAP` times the median of them.
 /// The list's pace is the characters scored in all of those over the time they took; what a try
-/// loses is its time less the time its characters take at that pace (all of it for a word left
-/// wrong, which scored none), which is what the sprint would have been shorter by, the
-/// characters the same, had the word been typed like any other. A word is ranked on the mean of
+/// loses is its time less the time its characters take at that pace, which is what the sprint
+/// would have been shorter by, the characters the same, had the word been typed like any other.
+/// A word left wrong scored none, so all of its time is lost, and it is charged the time the
+/// whole word takes at that pace on top, as if it had still to be typed: without that, a hard
+/// word skipped with one press of the space bar would lose next to nothing, which is true of
+/// the sprint's wpm and no reason to call the word learnt. A word is ranked on the mean of
 /// that with `PRIOR_TRIES` tries that lost nothing added, so that one slow try does not lead. A
 /// word that loses nothing is left out however short the result.
 pub fn costliest(list: &WordList, times: &[(String, f64, f64)], top: usize) -> (Vec<Costly>, f64) {
@@ -97,14 +100,15 @@ pub fn costliest(list: &WordList, times: &[(String, f64, f64)], top: usize) -> (
             e.push((*chars, *ms));
         }
     }
-    // (rank, tries, characters, ms) of each word, its long tries cut down.
-    let sums: Vec<(usize, usize, f64, f64)> = seen
+    // (rank, tries, characters, ms, tries left wrong) of each word, its long tries cut down.
+    let sums: Vec<(usize, usize, f64, f64, usize)> = seen
         .into_iter()
         .map(|(rank, each)| {
             let mut by_ms: Vec<f64> = each.iter().map(|t| t.1).collect();
             by_ms.sort_by(f64::total_cmp);
             let cap = SLOW_CAP * by_ms[by_ms.len() / 2];
-            (rank, each.len(), each.iter().map(|t| t.0).sum::<f64>(), each.iter().map(|t| t.1.min(cap)).sum::<f64>())
+            let (chars, ms) = each.iter().fold((0.0, 0.0), |a, t| (a.0 + t.0, a.1 + t.1.min(cap)));
+            (rank, each.len(), chars, ms, each.iter().filter(|t| t.0 == 0.0).count())
         })
         .collect();
     let (all_chars, all_ms) = sums.iter().fold((0.0, 0.0), |a, s| (a.0 + s.2, a.1 + s.3));
@@ -114,8 +118,9 @@ pub fn costliest(list: &WordList, times: &[(String, f64, f64)], top: usize) -> (
     let pace = all_chars / all_ms;
     let mut out: Vec<Costly> = sums
         .into_iter()
-        .map(|(rank, tries, chars, ms)| {
-            let lost = (ms - chars / pace) / tries as f64;
+        .map(|(rank, tries, chars, ms, wrong)| {
+            let whole = (list.words[rank].chars().count() + 1) as f64; // the word and its space
+            let lost = (ms - chars / pace + wrong as f64 * whole / pace) / tries as f64;
             Costly {
                 rank,
                 word: list.words[rank].clone(),
@@ -328,9 +333,26 @@ mod tests {
         let (c, pace) = costliest(&l, &t, 100);
         assert_eq!(c.iter().map(|c| c.word.as_str()).collect::<Vec<_>>(), ["wrong", "interest", "up", "once"]); // fast loses nothing
         assert!(c[2].wpm < c[1].wpm && c[2].lost < c[1].lost);
-        assert_eq!((c[0].tries, c[0].lost), (LAST_TRIES, 500.0));
+        assert_eq!(c[0].tries, LAST_TRIES);
+        assert!((c[0].lost - (500.0 + 6.0 * 12000.0 / pace)).abs() < 1e-6); // its time, and the time the word takes
         assert!((85.0..95.0).contains(&pace)); // 32 characters in 4210 ms a round
         assert_eq!(costliest(&l, &t, 1).0.len(), 1);
+    }
+
+    #[test]
+    fn a_skipped_word_costs_more_than_one_typed_slowly() {
+        let l = list(&["skip", "slow", "fast"]);
+        let mut t = Vec::new();
+        for i in 0..LAST_TRIES {
+            t.push(("fast".to_string(), 5.0, 500.0));
+            t.push(("slow".to_string(), 5.0, 700.0)); // right, 200 ms slow every time
+            // one try in four left with one press of the space bar, the others as fast as any
+            t.push(if i % 4 == 0 { ("skip".to_string(), 0.0, 100.0) } else { ("skip".to_string(), 5.0, 500.0) });
+        }
+        let (c, _) = costliest(&l, &t, 100);
+        assert_eq!(c[0].word, "slow");
+        assert_eq!(c[1].word, "skip"); // 100 ms and nothing scored: without the charge it would lose nothing
+        assert!(c[1].lost > 100.0);
     }
 
     #[test]
